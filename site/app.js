@@ -178,7 +178,7 @@
     // hourly
     h += '<section class="card"><div class="row between"><h2>시간별</h2><span class="seg" role="group" aria-label="시간 간격"><button data-step="1" aria-pressed="' + (S.step === 1) + '">1시간</button><button data-step="3" aria-pressed="' + (S.step === 3) + '">3시간</button></span></div>' +
       (native > 1 ? '<p class="note">이 날짜는 ' + esc(FULL[S.model].split(" (")[0]) + "의 원자료가 " + native + "시간 간격입니다. 사이 시각은 보간한 값입니다.</p>" : "") +
-      (noData ? '<p class="muted">이 모델은 이 날짜의 예보가 없습니다.</p>' : '<div class="chart" id="chart"></div><div class="readout" id="readout"></div><details><summary>표로 보기</summary><div class="scroll" id="htable"></div></details>') + "</section>";
+      (noData ? '<p class="muted">이 모델은 이 날짜의 예보가 없습니다.</p>' : '<div class="chart" id="chart"></div><div class="readout" id="readout"></div><h3 class="small" style="margin:12px 0 4px">시간별 표</h3><div class="scroll" id="htable"></div>') + "</section>";
     // compare
     h += '<section class="card"><h2>' + dlabel(S.date) + ' 모델 비교</h2><div class="scroll">' + compareTable() + '</div><p class="small muted">라운드 강수는 티업 뒤 ' + ROUND_H + "시간 합계입니다. 모델 이름을 누르면 그 모델로 바뀝니다.</p></section>";
     // location
