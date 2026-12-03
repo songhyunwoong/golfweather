@@ -79,6 +79,48 @@
 
 마지막 날짜는 예보가 끝나는 날이라 일부 값이 비어 있을 수 있습니다.
 
+### 티업 시간대별 값 (`rounds`)
+
+각 날짜 안에 `rounds` 배열이 있습니다. 티업 05:00부터 15:00까지 1시간 간격으로 11개이고, 각각 티업 시각부터 5시간 동안의 요약입니다(앱의 "라운드" 카드와 같은 계산).
+
+```json
+{
+  "date": "2026-12-05",
+  "rounds": [
+    {
+      "tee": "07:00",
+      "end": "12:00",
+      "weather": "비",
+      "temp_min": 7.4,
+      "temp_max": 7.6,
+      "feels_min": 5.1,
+      "precip_mm": 3.0,
+      "precip_max_mm_h": 0.6,
+      "wind_avg_ms": 1.2,
+      "wind_max_ms": 1.3,
+      "gust_max_ms": 7.6,
+      "wind_from_deg": 39,
+      "rain_models": 3,
+      "rain_models_total": 5
+    }
+  ]
+}
+```
+
+| 필드 | 뜻 |
+|---|---|
+| `tee`, `end` | 티업 시각과 라운드가 끝나는 시각 (KST) |
+| `weather` | `비`, `눈`, `비 없음`. 5시간 강수량이 0.5 mm 이상이면 비(기온이 0.5°C 이하면 눈) |
+| `temp_min`, `temp_max` | 라운드 중 최저·최고 기온 |
+| `feels_min` | 라운드 중 가장 낮은 체감온도 |
+| `precip_mm` | 5시간 강수량 합계 |
+| `precip_max_mm_h` | 가장 많이 오는 1시간의 강수량 |
+| `wind_avg_ms`, `wind_max_ms`, `gust_max_ms` | 평균 풍속, 최대 풍속, 최대 돌풍 |
+| `wind_from_deg` | 바람이 불어오는 방향 (0 북, 90 동, 180 남, 270 서) |
+| `rain_models` / `rain_models_total` | 라운드 시간에 0.5 mm 이상 비를 예보한 모델 수 / 전체 모델 수 |
+
+예보가 끝나는 마지막 날짜는 `rounds`가 빈 배열일 수 있습니다. 파일 하나는 약 45 KB입니다.
+
 ## 3. 시간별 값이 필요할 때
 
 `GET https://songhyunwoong.github.io/golfweather/data/fc/{id}.json`
@@ -95,6 +137,7 @@ curl -s https://songhyunwoong.github.io/golfweather/api/v1/daily/osm-w378414559.
 const r = await fetch("https://songhyunwoong.github.io/golfweather/api/v1/daily/osm-w378414559.json");
 const { days } = await r.json();
 const byDate = Object.fromEntries(days.map(d => [d.date, d]));   // 달력 날짜에 맞춰 꺼내 쓰기
+const round = byDate["2026-12-05"].rounds.find(r => r.tee === "07:00");   // 그날 7시 티업
 ```
 
 ## 알아둘 점

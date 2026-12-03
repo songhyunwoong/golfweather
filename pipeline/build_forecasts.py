@@ -185,14 +185,38 @@ def daily_summary(times, m, votes):
                         reference_only=n >= 8))
     return out
 
+ROUND_H, WET_MM, TEES = 5, 0.5, range(5, 16)          # same as the app: a round is the tee hour plus five hours
+
+def round_summary(times, models, date, tee):
+    """One tee time, same rules as the app's round card (blend values; rain count over the five models)."""
+    key = f"{date}T{tee:02d}:00"
+    if key not in times: return None
+    i0 = times.index(key); ix = list(range(i0, min(i0 + ROUND_H + 1, len(times)))); m = models["blend"]
+    pick = lambda mm, k, idx: [mm[k][i] for i in idx if mm.get(k) and mm[k][i] is not None]
+    t = pick(m, "t", ix)
+    if not t: return None
+    p, w, g, ap = pick(m, "p", ix[1:]), pick(m, "w", ix), pick(m, "g", ix), pick(m, "ap", ix)
+    wd = [(m["wd"][i], m["w"][i]) for i in ix if m["wd"][i] is not None and m["w"][i] is not None]
+    x = sum(sp * math.sin(math.radians(d)) for d, sp in wd); y = sum(sp * math.cos(math.radians(d)) for d, sp in wd)
+    mem = [pick(models[k], "p", ix[1:]) for k in blendrule.MEMBERS if k in models]; mem = [q for q in mem if q]
+    wet = bool(p) and sum(p) >= WET_MM; snow = wet and min(t) <= 0.5
+    return dict(tee=f"{tee:02d}:00", end=f"{(tee + ROUND_H) % 24:02d}:00", weather="눈" if snow else "비" if wet else "비 없음",
+                temp_min=min(t), temp_max=max(t), feels_min=min(ap) if ap else None,
+                precip_mm=round(sum(p), 1) if p else None, precip_max_mm_h=max(p) if p else None,
+                wind_avg_ms=round(sum(w) / len(w), 1) if w else None, wind_max_ms=max(w) if w else None, gust_max_ms=max(g) if g else None,
+                wind_from_deg=round((math.degrees(math.atan2(x, y)) + 360) % 360) if wd else None,
+                rain_models=sum(1 for q in mem if sum(q) >= WET_MM), rain_models_total=len(mem))
+
 def write_api(root, courses, om, generated):
     """api/v1/courses.json and api/v1/daily/{id}.json (blend model). See docs/API.md."""
     os.makedirs(os.path.join(root, "daily"), exist_ok=True)
     for c in courses:
         rec = om[c["id"]]; m = rec["models"].get("blend")
         if not m: continue
+        days = daily_summary(rec["time"], m, rec.get("votes"))
+        for d in days: d["rounds"] = [r for r in (round_summary(rec["time"], rec["models"], d["date"], h) for h in TEES) if r]
         json.dump(dict(id=c["id"], name=c["name"], sido=c["sido"], sigungu=c["sigungu"], lat=c["lat"], lon=c["lon"], generated=generated, timezone="Asia/Seoul",
-                       model="blend", units=dict(temp="°C", precip="mm", wind="m/s"), days=daily_summary(rec["time"], m, rec.get("votes"))),
+                       model="blend", units=dict(temp="°C", precip="mm", wind="m/s"), days=days),
                   open(os.path.join(root, "daily", c["id"] + ".json"), "w"), ensure_ascii=False, separators=(",", ":"))
     json.dump(dict(generated=generated, courses=[dict(id=c["id"], name=c["name"], aliases=c["aliases"], sido=c["sido"], sigungu=c["sigungu"], lat=c["lat"], lon=c["lon"]) for c in courses]),
               open(os.path.join(root, "courses.json"), "w"), ensure_ascii=False, separators=(",", ":"))
