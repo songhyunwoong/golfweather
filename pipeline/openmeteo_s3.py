@@ -10,7 +10,7 @@ then put on one hourly axis:
 import datetime as dt, json, math, os, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, omfiles, s3fs
-from grid import grid_from_reader
+from grid import grid_from_reader, PointGrid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, "cache")
@@ -18,7 +18,7 @@ BUCKET = "openmeteo"
 LAPSE = 0.0065
 # key -> (domain, wind as u/v?, humidity variable, has gusts, has weather_code, hours between runs)
 MODELS = {
-    "icon": dict(domain="dwd_icon", uv=True, hum="relative_humidity_2m", gust=True, wc=True),
+    "icon": dict(domain="dwd_icon_global_native", uv=True, hum="relative_humidity_2m", gust=True, wc=True),
     "ifs": dict(domain="ecmwf_ifs", uv=True, hum="dew_point_2m", gust=True, wc=False),
     "aifs": dict(domain="ecmwf_aifs025_single", uv=True, hum="relative_humidity_2m", gust=False, wc=False),
     "gfs": dict(domain="ncep_gfs013", uv=True, hum="relative_humidity_2m", gust=False, wc=False),
@@ -52,6 +52,25 @@ def variables(m):
     return v
 
 # ------------------------------------------------------------------ grid cells
+KOREA_BOX = (30.0, 42.0, 121.0, 135.0)       # south, north, west, east: cells kept from unstructured grids
+
+def native_grid(domain):
+    """PointGrid of an unstructured domain (ICON native), cells inside KOREA_BOX. Cached in pipeline/cache as .npz."""
+    path = os.path.join(CACHE, f"grid_{domain}.npz")
+    if not os.path.exists(path):
+        os.makedirs(CACHE, exist_ok=True); tmp = path + ".om"
+        retry(lambda: fs().get(f"{BUCKET}/data/{domain}/static/coordinates.om", tmp))      # 18 MB; reading it remotely is very slow
+        r = omfiles.OmFileReader.from_path(tmp)
+        la = np.asarray(r.get_child_by_name("lat").read_array((slice(None), slice(None)))).ravel()
+        lo = np.asarray(r.get_child_by_name("lon").read_array((slice(None), slice(None)))).ravel()
+        s, n, w, e = KOREA_BOX; sel = np.where((la >= s) & (la <= n) & (lo >= w) & (lo <= e))[0]
+        np.savez_compressed(path, idx=sel.astype("int64"), lat=la[sel], lon=lo[sel]); os.remove(tmp)
+    z = np.load(path)
+    return PointGrid(z["idx"], z["lat"], z["lon"])
+
+def grid_for(domain, run_path):
+    return grid_from_reader(open_om(f"{run_path}/temperature_2m.om"), native=lambda: native_grid(domain))
+
 def select_cells(domain, courses, run_path, tag=""):
     """course id -> {idx:[y,x], z: model terrain height}. Cached in pipeline/cache (`tag` keeps other point sets apart)."""
     os.makedirs(CACHE, exist_ok=True)
@@ -60,7 +79,7 @@ def select_cells(domain, courses, run_path, tag=""):
     key = lambda c: f'{c["lat"]:.5f},{c["lon"]:.5f},{c["elevation_m"]}'
     todo = [c for c in courses if cells.get(c["id"], {}).get("key") != key(c)]
     if todo:
-        g = grid_from_reader(open_om(f"{run_path}/temperature_2m.om"))
+        g = grid_for(domain, run_path)
         def one(c):
             h = open_om(f"{BUCKET}/data/{domain}/static/HSURF.om"); best = None
             for idx, clat, clon in g.candidates(c["lat"], c["lon"]):
@@ -94,11 +113,27 @@ def list_runs(domain):
         raise RuntimeError(f"{domain}: newest run is {'missing' if age is None else f'{age:.0f} h old'}")
     return out
 
+def segments(idxs):
+    """Group cells into few large reads: one bounding block for regular grids, runs of nearby points for flat indexes (O1280, ICON native)."""
+    if all(i[0] == 0 for i in idxs) and max(i[1] for i in idxs) > 100000:       # flat index (O1280, ICON native)
+        xs = sorted({i[1] for i in idxs}); segs = []; a = b = xs[0]
+        for x in xs[1:]:
+            if x - b <= 64: b = x
+            else: segs.append(((0, 1), (a, b + 1))); a = b = x
+        segs.append(((0, 1), (a, b + 1)))
+        return segs
+    ys, xs = [i[0] for i in idxs], [i[1] for i in idxs]
+    return [((min(ys), max(ys) + 1), (min(xs), max(xs) + 1))]
+
 def read_file(path, idxs):
-    """(time[s], values[len(idxs), T]) for unique grid cells."""
+    """(time[s], values[len(idxs), T]) for unique grid cells, read in a few large blocks."""
     r = open_om(path)
     t = np.asarray(retry(lambda: r.get_child_by_name("time").read_array((slice(None),)))).astype("int64")
-    vals = np.stack([np.asarray(retry(lambda i=i: r[i[0]:i[0] + 1, i[1]:i[1] + 1, :])).ravel() for i in idxs]).astype("float32")
+    vals = np.full((len(idxs), len(t)), np.nan, "float32"); pos = {tuple(i): k for k, i in enumerate(idxs)}
+    for (y0, y1), (x0, x1) in segments(idxs):
+        blk = np.asarray(retry(lambda: r[y0:y1, x0:x1, :])).astype("float32")
+        for (y, x), k in pos.items():
+            if y0 <= y < y1 and x0 <= x < x1: vals[k] = blk[y - y0, x - x0]
     return t, vals
 
 def read_model(key, courses, workers=64, log=print):

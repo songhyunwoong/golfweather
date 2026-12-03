@@ -1,4 +1,4 @@
-"""Grid helpers for Open-Meteo .om files (regular lat/lon and ECMWF O1280)."""
+"""Grid helpers for Open-Meteo .om files (regular lat/lon, ECMWF O1280, DWD ICON native)."""
 import numpy as np, re
 
 class RegularGrid:
@@ -43,9 +43,22 @@ class O1280Grid:
                 out.append(((0, int(self.offset[r] + x)), self.lats[r], x * dl))
         return out
 
-def grid_from_reader(reader):
+class PointGrid:
+    """Unstructured grid (DWD ICON native icosahedral, ~13 km): flat cell index (0, i) with cell-centre coordinates.
+    Only the cells around Korea are kept (see openmeteo_s3.native_grid)."""
+    def __init__(self, idx, lat, lon):
+        self.idx, self.lat, self.lon = np.asarray(idx), np.asarray(lat, float), np.asarray(lon, float)
+    def candidates(self, lat, lon, k=4):
+        d = (self.lat - lat) ** 2 + ((self.lon - lon) * np.cos(np.radians(lat))) ** 2
+        return [((0, int(self.idx[i])), float(self.lat[i]), float(self.lon[i])) for i in np.argsort(d)[:k]]
+
+def grid_from_reader(reader, native=None):
+    """native: callable returning a PointGrid, used for unstructured (ICON native) grids."""
     wkt = reader.get_child_by_name("crs_wkt").read_scalar()
     shape = reader.shape
+    if "ICON Native" in wkt:
+        if native is None: raise ValueError("ICON native grid needs its coordinates (pass native=)")
+        return native()
     if "O1280" in wkt or shape[0] == 1:
         return O1280Grid()
     b = [float(v) for v in re.search(r"BBOX\[([^\]]*)\]", wkt).group(1).split(",")]

@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import openmeteo_s3 as om
-from grid import grid_from_reader, RegularGrid
+from grid import grid_from_reader, RegularGrid, PointGrid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -25,9 +25,9 @@ ENC = {"t": (0.01, -60.0), "p": (0.01, 0.0), "u": (0.01, -100.0), "v": (0.01, -1
 VARS = {"t": ("temperature_2m", "inst"), "p": ("precipitation", "sum"), "u": ("wind_u_component_10m", "inst"), "v": ("wind_v_component_10m", "inst")}
 LABEL = {"icon": "DWD ICON", "ifs": "ECMWF IFS", "gfs": "NCEP GFS"}
 
-def source_rows(reader):
+def source_rows(g):
     """Rows of the native grid covering the box (+ margin): list of (lat, lons[], index slice (y, x0, x1))."""
-    g = grid_from_reader(reader); m = 0.5; rows = []
+    m = 0.5; rows = []
     if isinstance(g, RegularGrid):
         y0 = int(np.floor((SOUTH - m - g.lat0) / g.dlat)); y1 = int(np.ceil((NORTH + m - g.lat0) / g.dlat))
         x0 = int(np.floor((WEST - m - g.lon0) / g.dlon)); x1 = int(np.ceil((EAST + m - g.lon0) / g.dlon)) + 1
@@ -61,14 +61,38 @@ def regrid(rows, vals):
     k = np.clip(np.searchsorted(lats, LATS, side="right") - 1, 0, len(lats) - 2); w = ((LATS - lats[k]) / (lats[k + 1] - lats[k]))[:, None, None]
     return arr[k] * (1 - w) + arr[k + 1] * w
 
+class Points:
+    """Unstructured grid (ICON native): the cells inside the box (+ margin), regridded by inverse-distance weighting of the 3 nearest cells."""
+    def __init__(self, g, m=0.5):
+        keep = (g.lat >= SOUTH - m) & (g.lat <= NORTH + m) & (g.lon >= WEST - m) & (g.lon <= EAST + m)
+        self.idx = [(0, int(i)) for i in g.idx[keep]]; lat, lon = g.lat[keep], g.lon[keep]
+        ty, tx = np.meshgrid(LATS, LONS, indexing="ij"); ty, tx = ty.ravel(), tx.ravel(); k = np.cos(np.radians(36.0))
+        nb, wt = [], []
+        for i in range(0, len(ty), 500):
+            d = (lat[None, :] - ty[i:i + 500, None]) ** 2 + ((lon[None, :] - tx[i:i + 500, None]) * k) ** 2
+            j = np.argsort(d, axis=1)[:, :3]; dd = np.sqrt(np.take_along_axis(d, j, 1)) + 1e-4
+            nb.append(j); wt.append((1 / dd) / (1 / dd).sum(1, keepdims=True))
+        self.nb, self.wt = np.concatenate(nb), np.concatenate(wt)
+    def regrid(self, vals):          # vals [N, T] -> [ny, nx, T]; a missing neighbour makes the point missing
+        out = (vals[self.nb] * self.wt[:, :, None]).sum(1)
+        return out.reshape(len(LATS), len(LONS), -1)
+
 def build_model(key, axis_h, out_dir, log=print):
     dom = om.MODELS[key]["domain"]; runs = om.list_runs(dom); t0 = time.time()
-    rows = source_rows(om.open_om(f"{runs[0][0]}/temperature_2m.om"))
-    N = sum(len(r[1]) for r in rows)
-    chunks = [rows[i:i + 6] for i in range(0, len(rows), 6)]
+    g = om.grid_for(dom, runs[0][0])
+    if isinstance(g, PointGrid):
+        pts = Points(g); N = len(pts.idx)
+        chunks = [pts.idx[i:i + 800] for i in range(0, N, 800)]
+        read = lambda path, ci: om.read_file(path, chunks[ci]) if om.fs().exists(path) else None
+        rows = None
+    else:
+        rows = source_rows(g); pts = None
+        N = sum(len(r[1]) for r in rows)
+        chunks = [rows[i:i + 6] for i in range(0, len(rows), 6)]
+        read = lambda path, ci: read_rows(path, chunks[ci])
     tasks = [(rp, var, ci) for rp, _ in runs for var, _ in VARS.values() for ci in range(len(chunks))]
     def job(t):
-        rp, var, ci = t; return rp, var, ci, read_rows(f"{rp}/{var}.om", chunks[ci])
+        rp, var, ci = t; return rp, var, ci, read(f"{rp}/{var}.om", ci)
     data = {}
     with ThreadPoolExecutor(max_workers=48) as ex:
         for rp, var, ci, res in ex.map(job, tasks):
@@ -80,7 +104,8 @@ def build_model(key, axis_h, out_dir, log=print):
         for rp, _ in runs:                                  # newest first; older runs only fill what is missing
             d = data.get((rp, var))
             if not d or len(d) < len(chunks): continue
-            tt = d[0][0]; vals = np.concatenate([np.concatenate(d[ci][1]) for ci in range(len(chunks))])
+            tt = d[0][0]
+            vals = np.concatenate([d[ci][1] if pts else np.concatenate(d[ci][1]) for ci in range(len(chunks))])
             h = om.to_hourly(axis_h, tt, vals, kind)
             merged = np.where(np.isnan(merged), h, merged)
         fields[k] = merged
@@ -94,7 +119,7 @@ def build_model(key, axis_h, out_dir, log=print):
     for k, a in fields.items():
         if k == "p": s = np.stack([a[:, i - st + 1:i + 1].sum(axis=1) for i, st in zip(idx, steps)], axis=1)      # NaN if any hour is missing
         else: s = a[:, idx]
-        g = regrid(rows, s)                                                                    # [ny, nx, T]
+        g = pts.regrid(s) if pts else regrid(rows, s)                                          # [ny, nx, T]
         scale, off = ENC[k]; raw = np.round((g - off) / scale)
         raw = np.where(np.isnan(raw), 65535, np.clip(raw, 0, 65534)).astype(np.uint16)
         img = np.zeros((len(LATS) * len(times), len(LONS), 3), np.uint8)

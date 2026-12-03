@@ -21,7 +21,7 @@ VARS = {"t": "temperature_2m", "ap": "apparent_temperature", "p": "precipitation
 ROUND = {"t": 1, "ap": 1, "p": 1, "w": 1, "wd": 0, "g": 1, "c": 0, "wc": 0}
 # key -> (Open-Meteo model, meta domain, label, native step segments as (from lead hour, step hours))
 MODELS = {
-    "icon": ("icon_global", "dwd_icon", "DWD ICON", [(0, 1), (78, 3)]),
+    "icon": ("icon_global", "dwd_icon_global_native", "DWD ICON", [(0, 1), (78, 3)]),
     "ifs": ("ecmwf_ifs", "ecmwf_ifs", "ECMWF IFS", [(0, 1), (90, 3), (144, 6)]),
     "aifs": ("ecmwf_aifs025_single", "ecmwf_aifs025_single", "ECMWF AIFS", [(0, 6)]),
     "gfs": ("gfs_global", "ncep_gfs013", "NCEP GFS", [(0, 1), (120, 3)]),
