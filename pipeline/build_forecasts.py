@@ -37,7 +37,7 @@ def http_json(url, tries=5):
         try:
             return json.loads(r.stdout)
         except Exception:
-            if a == tries - 1: raise RuntimeError(f"request failed: {url[:90]}… {r.stdout[:160]} {r.stderr[:160]}")
+            if a == tries - 1: raise RuntimeError(f"request failed: {url.split('?')[0][:90]}… {r.stdout[:160]} {r.stderr[:160]}")
             time.sleep(2 + 3 * a)
 
 def rnd(v, n):
@@ -162,6 +162,41 @@ def blend(models, n, lead=None, table=None):
         else: b["wc"].append(0 if (b["c"][-1] or 0) < 25 else 2 if b["c"][-1] < 60 else 3)
     return b, votes
 
+# ---------------------------------------------------------------- public API (static JSON for other services)
+def daily_summary(times, m, votes):
+    """Per-date summary of one model's hourly series, same rules as the app's date strip (daytime = 06-18 KST)."""
+    days = {}
+    for i, t in enumerate(times): days.setdefault(t[:10], []).append(i)
+    out = []; first = min(days)
+    for n, (date, ix) in enumerate(sorted(days.items())):
+        pick = lambda k, idx: [m[k][i] for i in idx if m.get(k) and m[k][i] is not None]
+        t = pick("t", ix)
+        if not t: continue
+        day = [i for i in ix if 6 <= int(times[i][11:13]) <= 18]
+        p, pd, w, g, wc = pick("p", ix), pick("p", day), pick("w", day), pick("g", day), sorted(pick("wc", day))
+        wet = sum(pd) >= 1; snow = wet and any(71 <= c <= 86 and c not in (80, 81, 82) for c in wc)
+        code = wc[len(wc) // 2] if wc else None
+        weather = "눈" if snow else "비" if wet else "맑음" if code in (0, None) else "구름 조금" if code <= 2 else "흐림"
+        v = [votes[i] for i in day if votes and votes[i]]
+        out.append(dict(date=date, days_ahead=n, weather=weather, icon={"눈": "❄️", "비": "🌧️", "맑음": "☀️", "구름 조금": "⛅", "흐림": "☁️"}[weather],
+                        temp_max=max(t), temp_min=min(t), precip_mm=round(sum(p), 1), precip_mm_daytime=round(sum(pd), 1),
+                        wind_max_ms=max(w) if w else None, gust_max_ms=max(g) if g else None,
+                        rain_models=max((x[0] for x in v), default=None), rain_models_total=max((x[1] for x in v), default=None),
+                        reference_only=n >= 8))
+    return out
+
+def write_api(root, courses, om, generated):
+    """api/v1/courses.json and api/v1/daily/{id}.json (blend model). See docs/API.md."""
+    os.makedirs(os.path.join(root, "daily"), exist_ok=True)
+    for c in courses:
+        rec = om[c["id"]]; m = rec["models"].get("blend")
+        if not m: continue
+        json.dump(dict(id=c["id"], name=c["name"], sido=c["sido"], sigungu=c["sigungu"], lat=c["lat"], lon=c["lon"], generated=generated, timezone="Asia/Seoul",
+                       model="blend", units=dict(temp="°C", precip="mm", wind="m/s"), days=daily_summary(rec["time"], m, rec.get("votes"))),
+                  open(os.path.join(root, "daily", c["id"] + ".json"), "w"), ensure_ascii=False, separators=(",", ":"))
+    json.dump(dict(generated=generated, courses=[dict(id=c["id"], name=c["name"], aliases=c["aliases"], sido=c["sido"], sigungu=c["sigungu"], lat=c["lat"], lon=c["lon"]) for c in courses]),
+              open(os.path.join(root, "courses.json"), "w"), ensure_ascii=False, separators=(",", ":"))
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--out", default=os.path.join(HERE, "..", "site", "data")); ap.add_argument("--limit", type=int); ap.add_argument("--source", default="s3", choices=["s3", "api"])
@@ -201,6 +236,7 @@ def main():
         by = kma.get((c["kma_nx"], c["kma_ny"]))
         if by:
             models["kma"] = kma_series(by, times); n_kma += 1
+        rec["votes"] = votes
         out = dict(id=c["id"], generated=now.strftime("%Y-%m-%dT%H:%M+09:00"), time=times, rain_votes=votes, models=models)
         json.dump(out, open(os.path.join(a.out, "fc", c["id"] + ".json"), "w"), ensure_ascii=False, separators=(",", ":"))
     slim = [dict(id=c["id"], name=c["name"], aliases=c["aliases"], cho=c["choseong"], norm=c["name_norm"], sido=c["sido"], sigungu=c["sigungu"],
@@ -211,6 +247,7 @@ def main():
     info["kma"] = dict(label="기상청 단기예보", init=kma_init, courses=n_kma)
     json.dump(dict(generated=now.strftime("%Y-%m-%dT%H:%M+09:00"), source=a.source, courses=len(courses), days=DAYS, rain_mm=RAIN_MM, models=info),
               open(os.path.join(a.out, "meta.json"), "w"), ensure_ascii=False, indent=1)
+    write_api(os.path.join(a.out, "..", "api", "v1"), courses, om, now.strftime("%Y-%m-%dT%H:%M+09:00"))
     missing = {k: sum(1 for c in courses if k not in om[c["id"]]["models"]) for k in list(MODELS) + ["blend"]}
     print("done", dict(courses=len(courses), kma=n_kma, missing=missing), flush=True)
     if any(v > len(courses) * 0.2 for k, v in missing.items() if k != "aifs") or len(courses) == 0:
