@@ -298,7 +298,7 @@
     if (v <= st[0][0]) return st[0][1]; if (v >= st[st.length - 1][0]) return st[st.length - 1][1];
     for (let i = 1; i < st.length; i++) if (v <= st[i][0]) { const f = (v - st[i - 1][0]) / (st[i][0] - st[i - 1][0]), a = st[i - 1][1], b = st[i][1]; return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; }
   }
-  const M = { map: null, model: store.get("mapModel", "icon"), layer: store.get("mapLayer", "p"), ti: 0, fi: 0, step: store.get("mapStep", 3), frames: [], pidx: [0], meta: null, data: {}, cache: new Map(), overlay: null, timer: null, raf: null, parts: [], pcanvas: null, alive: false };
+  const M = { map: null, model: store.get("mapModel", "ifs"), layer: store.get("mapLayer", "p"), ti: 0, fi: 0, step: store.get("mapStep", 3), frames: [], pidx: [0], meta: null, data: {}, cache: new Map(), overlay: null, timer: null, raf: null, parts: [], pcanvas: null, alive: false };
   function decodePng(url, meta, v) {
     return new Promise((res, rej) => { const im = new Image(); im.onload = () => {
       const c = document.createElement("canvas"); c.width = im.width; c.height = im.height; const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0);
@@ -464,7 +464,10 @@
       map.setView([k.lat, k.lon], Math.max(map.getZoom(), 10)); const mk = byCourse.get(k.id); if (mk) mk.openPopup();
       if (M.meta) probe({ lat: k.lat, lng: k.lon });
     });
-    M.fi = 0; await setMapModel(M.model);
+    let avail = MAPMODELS.map(m => m[0]);
+    try { const ix = await (await fetch("data/map/index.json", { cache: "no-cache" })).json(); if (ix.models && ix.models.length) avail = ix.models; } catch (e) {}
+    app.querySelectorAll("[data-mmodel]").forEach(b => { b.hidden = !avail.includes(b.dataset.mmodel); });   // a model the source stopped updating is not built
+    M.fi = 0; await setMapModel(avail.includes(M.model) ? M.model : avail.includes("ifs") ? "ifs" : avail[0]);
     if (c && M.meta) probe({ lat: c.lat, lng: c.lon });
   }
 
