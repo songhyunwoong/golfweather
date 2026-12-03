@@ -24,6 +24,7 @@ MODELS = {
     "gfs": dict(domain="ncep_gfs013", uv=True, hum="relative_humidity_2m", gust=False, wc=False),
     "ukmo": dict(domain="ukmo_global_deterministic_10km", uv=False, hum="relative_humidity_2m", gust=True, wc=False),
 }
+STALE_H = 30         # newest run older than this -> model skipped
 RUNS_BACK = 4          # newest run plus up to 3 older ones (covers the long 00/12 UTC runs)
 
 _local = threading.local()
@@ -88,6 +89,9 @@ def list_runs(domain):
         p = f"{BUCKET}/data_run/{domain}/{t:%Y/%m/%d/%H%M}Z"
         if retry(lambda: fs().exists(p + "/temperature_2m.om")): out.append((p, t))   # latest.json can name a run whose files are not there yet
         if len(out) >= RUNS_BACK: break
+    age = (dt.datetime.now(dt.timezone.utc) - out[0][1]).total_seconds() / 3600 if out else None
+    if age is None or age > STALE_H:     # the bucket sometimes stops updating a model for days; leave it out rather than blend an old run
+        raise RuntimeError(f"{domain}: newest run is {'missing' if age is None else f'{age:.0f} h old'}")
     return out
 
 def read_file(path, idxs):

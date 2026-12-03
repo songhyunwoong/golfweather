@@ -274,7 +274,8 @@ def main():
     write_api(os.path.join(a.out, "..", "api", "v1"), courses, om, now.strftime("%Y-%m-%dT%H:%M+09:00"))
     missing = {k: sum(1 for c in courses if k not in om[c["id"]]["models"]) for k in list(MODELS) + ["blend"]}
     print("done", dict(courses=len(courses), kma=n_kma, missing=missing), flush=True)
-    if any(v > len(courses) * 0.2 for k, v in missing.items() if k != "aifs") or len(courses) == 0:
+    usable = [k for k in MODELS if missing[k] <= len(courses) * 0.2]      # a model the bucket stopped updating is skipped, not fatal
+    if missing["blend"] > len(courses) * 0.2 or len(usable) < 3 or len(courses) == 0:
         sys.exit("too many courses without forecasts — keeping the previous deployment")
 
 if __name__ == "__main__":
