@@ -206,7 +206,7 @@
     const st = dayStats(fc, m, S.date), noData = st.n < 6, far = leadDay(S.date) > 8;
     const native = nativeStep(vk, S.date);
     // 1. name
-    let h = '<div class="row between nowrap"><div class="ttl"><h1>' + esc(c.name) + '</h1><p class="muted small">' + esc(place(c)) + " · 해발 " + c.elev + " m" + (c.type.length ? " · " + esc(c.type.join("·")) : "") + '</p></div><button class="star-btn" id="fav" aria-pressed="' + isFav + '">' + (isFav ? "★ 즐겨찾기" : "☆ 즐겨찾기") + "</button></div>";
+    let h = '<a class="back" href="#/">← 검색</a><div class="row between nowrap"><div class="ttl"><h1>' + esc(c.name) + '</h1><p class="muted small">' + esc(place(c)) + " · 해발 " + c.elev + " m" + (c.type.length ? " · " + esc(c.type.join("·")) : "") + '</p></div><button class="star-btn" id="fav" aria-pressed="' + isFav + '">' + (isFav ? "★ 즐겨찾기" : "☆ 즐겨찾기") + "</button></div>";
     // 2. date strip
     h += '<div class="days" role="group" aria-label="날짜">' + ds.map(d => { const s = dayStats(fc, fc.models[viewModel(fc, d)], d), w = dow(d), fr = leadDay(d) > 8;
       return '<button class="day' + (fr ? " far" : "") + '" data-date="' + d + '" aria-pressed="' + (d === S.date) + '"><span class="dow ' + (w === 6 ? "sat" : w === 0 ? "sun" : "") + '">' + DOW[w] + (fr ? '<i class="ref">참고</i>' : "") + '</span><span class="muted small">' + +d.slice(5, 7) + "/" + +d.slice(8, 10) + "</span>" + (s.n >= 6 ? wx(s.wc, null) + '<span class="num">' + fmt(s.tmax) + "° <span class=\"muted\">" + fmt(s.tmin) + '°</span></span><span class="pr' + (s.p >= 1 ? "" : " dry") + '">' + mm(s.p) + "</span>" : '<span class="muted small">예보<br>없음</span>') + "</button>"; }).join("") + "</div>";
@@ -274,26 +274,30 @@
     return out.filter(r => r.t != null);
   }
   const span3 = h => h === 0 ? "00시" : hh2(h - 3) + "–" + hh2(h) + "시";       // 3-hour total ending at h, e.g. "09–12시"
+  // Drawn at the box's real pixel width, so text keeps its CSS size (12px+) on phones and does not grow on desktop.
   function drawChart() {
     const rows = hourRows(), box = $("#chart"); if (!rows.length) { box.innerHTML = '<p class="muted">예보 없음</p>'; return; }
-    const W = 360, L = 26, R = 8, T1 = 16, H1 = 84, G = 30, H2 = 46, G2 = 18, H3 = 30, H = T1 + H1 + G + H2 + G2 + H3 + 16;
-    const x = h => L + (h / 24) * (W - L - R), bw = (W - L - R) / 24 * S.step;
-    const ts = rows.map(r => r.t), tmin = Math.floor(Math.min(...ts) - 1), tmax = Math.ceil(Math.max(...ts) + 1), y1 = v => T1 + (tmax - v) / (tmax - tmin) * H1;
+    const W = Math.max(280, Math.min(720, Math.round(box.clientWidth || 340))), L = 34, R = 10, PAD = 12, T1 = 22, H1 = 96, G = 40, H2 = 52, G2 = 24, H3 = 38, H = T1 + H1 + G + H2 + G2 + H3 + 20;
+    const x = h => L + PAD + (h / 24) * (W - L - R - PAD), bw = (W - L - R - PAD) / 24 * S.step;
+    const ts = rows.map(r => r.t), tmin = Math.floor(Math.min(...ts) - 1), tmax = Math.ceil(Math.max(...ts) + 2), y1 = v => T1 + (tmax - v) / (tmax - tmin) * H1;
     const pmax = Math.max(2, ...rows.map(r => r.p || 0)), P0 = T1 + H1 + G + H2, y2 = v => P0 - (v / pmax) * H2, W0 = P0 + G2;
-    let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + dlabel(S.date) + ' 시간별 기온, 강수, 바람 그래프">';
-    s += '<rect class="band" x="' + x(S.tee) + '" y="' + (T1 - 8) + '" width="' + (x(S.tee + ROUND_H) - x(S.tee)) + '" height="' + (H - T1 - 6) + '" rx="4"/>';
-    const step = (tmax - tmin) > 12 ? 5 : (tmax - tmin) > 6 ? 2 : 1;
-    for (let v = Math.ceil(tmin / step) * step; v <= tmax; v += step) s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + y1(v) + '" y2="' + y1(v) + '"/><text class="ax" x="' + (L - 4) + '" y="' + (y1(v) + 3) + '" text-anchor="end">' + v + "°</text>";
-    s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + P0 + '" y2="' + P0 + '"/><text class="ax" x="' + (L - 4) + '" y="' + (P0 + 3) + '" text-anchor="end">0</text><text class="ax" x="' + (L - 4) + '" y="' + (y2(pmax) + 3) + '" text-anchor="end">' + Math.round(pmax) + '</text><text class="ax" x="' + L + '" y="' + (T1 + H1 + G - H2 * 0 - 34) + '"></text>';
-    s += '<text class="ax" x="' + L + '" y="' + (T1 - 6) + '">기온 °C</text><text class="ax" x="' + L + '" y="' + (P0 - H2 - 5) + '">강수 ㎜ (' + (S.step > 1 ? "3시간 합" : "1시간") + ')</text><text class="ax" x="' + L + '" y="' + (W0 - 2) + '">바람 m/s</text>';
-    rows.forEach(r => { if (r.p > 0.04) { const bx = x(r.h) - bw + 1, by = y2(Math.min(r.p, pmax)); s += '<rect class="pbar" x="' + bx + '" y="' + by + '" width="' + Math.max(1, bw - 2) + '" height="' + (P0 - by) + '" rx="2"/>' + (r.p >= 0.3 && (S.step === 3 || r.p >= 1) ? '<text class="plab" x="' + (bx + (bw - 2) / 2) + '" y="' + (by - 2) + '" text-anchor="middle">' + r.p.toFixed(1) + "</text>" : ""); } });
+    let s = '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' + dlabel(S.date) + ' 시간별 기온, 강수, 바람 그래프">';
+    s += '<rect class="band" x="' + x(S.tee) + '" y="' + (T1 - 10) + '" width="' + (x(Math.min(24, S.tee + ROUND_H)) - x(S.tee)) + '" height="' + (H - T1 - 8) + '" rx="4"/>';
+    const step = (tmax - tmin) > 12 ? 5 : (tmax - tmin) > 5 ? 2 : 1;
+    for (let v = Math.ceil(tmin / step) * step; v <= tmax; v += step) s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + y1(v) + '" y2="' + y1(v) + '"/><text class="ax" x="' + (L - 5) + '" y="' + (y1(v) + 4) + '" text-anchor="end">' + v + "°</text>";
+    s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + P0 + '" y2="' + P0 + '"/><text class="ax" x="' + (L - 5) + '" y="' + (P0 + 4) + '" text-anchor="end">0</text><text class="ax" x="' + (L - 5) + '" y="' + (y2(pmax) + 4) + '" text-anchor="end">' + Math.round(pmax) + "</text>";
+    s += '<text class="ax" x="' + L + '" y="' + (T1 - 12) + '">기온 °C</text><text class="ax" x="' + L + '" y="' + (P0 - H2 - 8) + '">강수 ㎜ (' + (S.step > 1 ? "3시간 합" : "1시간") + ')</text><text class="ax" x="' + L + '" y="' + (W0 - 2) + '">바람 m/s</text>';
+    // rain labels: every bar in the 3-hour view; in the 1-hour view only the biggest bars, at least 3 hours apart
+    const lab = new Set(), minGap = Math.max(S.step, Math.ceil(34 / (bw / S.step)));
+    rows.filter(r => r.p >= 0.3).sort((a, b) => b.p - a.p).forEach(r => { if (S.step === 1 && lab.size >= 3) return; if ([...lab].every(o => Math.abs(o.h - r.h) >= minGap)) lab.add(r); });
+    rows.forEach(r => { if (r.p > 0.04) { const bx = x(r.h) - bw + 1, by = y2(Math.min(r.p, pmax)); s += '<rect class="pbar" x="' + bx + '" y="' + by + '" width="' + Math.max(1, bw - 2) + '" height="' + (P0 - by) + '" rx="2"/>' + (lab.has(r) ? '<text class="plab" x="' + (bx + (bw - 2) / 2) + '" y="' + (by - 4) + '" text-anchor="middle">' + r.p.toFixed(1) + "</text>" : ""); } });
     s += '<path class="tline" d="' + rows.map((r, k) => (k ? "L" : "M") + x(r.h).toFixed(1) + " " + y1(r.t).toFixed(1)).join(" ") + '"/>';
-    rows.forEach(r => { if (r.h % 3 === 0) s += '<circle class="tdot" cx="' + x(r.h) + '" cy="' + y1(r.t) + '" r="2.6"/><text class="lab" x="' + x(r.h) + '" y="' + (y1(r.t) - 6) + '" text-anchor="middle">' + Math.round(r.t) + "</text>"; });
-    rows.forEach(r => { if (r.h % 3 || r.w == null) return; const cx = x(r.h), cy = W0 + 10, a = (r.wd + 180) % 360;
-      s += '<g transform="translate(' + cx + " " + cy + ") rotate(" + a + ')"><path class="arrow" d="M0 6V-6M-3.2 -2.2L0 -6L3.2 -2.2"/></g><text class="lab" x="' + cx + '" y="' + (W0 + 28) + '" text-anchor="middle">' + r.w.toFixed(1) + "</text>"; });
-    for (let hh = 0; hh <= 21; hh += 3) s += '<text class="ax" x="' + x(hh) + '" y="' + (H - 2) + '" text-anchor="middle">' + hh + "시</text>";
-    s += '<line class="cursor" id="cur" x1="0" x2="0" y1="' + (T1 - 8) + '" y2="' + (H - 14) + '" visibility="hidden"/><rect id="hit" x="' + L + '" y="0" width="' + (W - L - R) + '" height="' + H + '" fill="transparent"/></svg>';
-    box.innerHTML = s;
+    rows.forEach(r => { if (r.h % 3 === 0) s += '<circle class="tdot" cx="' + x(r.h) + '" cy="' + y1(r.t) + '" r="3"/><text class="lab" x="' + x(r.h) + '" y="' + (y1(r.t) - 8) + '" text-anchor="middle">' + Math.round(r.t) + "</text>"; });
+    rows.forEach(r => { if (r.h % 3 || r.w == null) return; const cx = x(r.h), cy = W0 + 11, a = (r.wd + 180) % 360;
+      s += '<g transform="translate(' + cx + " " + cy + ") rotate(" + a + ')"><path class="arrow" d="M0 7V-7M-3.6 -2.6L0 -7L3.6 -2.6"/></g><text class="lab" x="' + cx + '" y="' + (W0 + 34) + '" text-anchor="middle">' + r.w.toFixed(1) + "</text>"; });
+    for (let hh = 0; hh <= 21; hh += 3) s += '<text class="ax" x="' + x(hh) + '" y="' + (H - 3) + '" text-anchor="middle">' + hh + "시</text>";
+    s += '<line class="cursor" id="cur" x1="0" x2="0" y1="' + (T1 - 10) + '" y2="' + (H - 18) + '" visibility="hidden"/><rect id="hit" x="' + L + '" y="0" width="' + (W - L - R) + '" height="' + H + '" fill="transparent"/></svg>';
+    box.innerHTML = s; box._w = box.clientWidth;
     const svg = $("svg", box), cur = $("#cur", box), show = hh => {
       const r = rows.reduce((a, b) => Math.abs(b.h - hh) < Math.abs(a.h - hh) ? b : a); S.hour = r.h;
       cur.setAttribute("x1", x(r.h)); cur.setAttribute("x2", x(r.h)); cur.setAttribute("visibility", "visible");
@@ -301,14 +305,16 @@
       const span = S.step > 1 ? span3(r.h) : hh2(r.h) + "시";
       $("#readout").innerHTML = "<b>" + span + "</b> " + wx(r.wc, r.p) + " 강수 <b>" + (r.p >= 0.1 ? mm(r.p) : "없음") + "</b>" + (r.pop != null ? " (확률 " + r.pop + "%)" : "") + (v && v[1] >= 2 ? " · 모델 " + v[1] + "개 중 " + v[0] + "개 비" : "") + "<br>" + (S.step > 1 ? hh2(r.h) + "시 " : "") + "기온 " + fmt(r.t, 1) + "°" + (r.ap != null ? " (체감 " + fmt(r.ap) + "°)" : "") + " · 바람 " + dirName(r.wd) + " " + fmt(r.w, 1) + " m/s" + (r.g != null ? " (돌풍 " + fmt(r.g, 1) + ")" : "");
     };
-    const at = ev => { const b = svg.getBoundingClientRect(); show(((ev.clientX - b.left) / b.width * W - L) / (W - L - R) * 24); };
+    const at = ev => { const b = svg.getBoundingClientRect(); show(((ev.clientX - b.left) / b.width * W - L - PAD) / (W - L - R - PAD) * 24); };
     $("#hit", box).addEventListener("pointermove", at); $("#hit", box).addEventListener("pointerdown", at);
     const first = rows.find(r => r.h > S.tee) || rows[rows.length - 1];      // start inside the round
     show(S.hour != null ? S.hour : first.h);
   }
+  window.addEventListener("resize", () => { const b = $("#chart"); if (b && b._w && Math.abs(b.clientWidth - b._w) > 8 && S.cur) drawChart(); });
+  const narrow = () => window.matchMedia("(max-width:559px)").matches;
   function drawTable() {
-    const rows = hourRows();
-    $("#htable").innerHTML = '<table><thead><tr><th>시각</th><th>기온</th><th>체감</th><th>강수' + (S.step > 1 ? " (3시간 합)" : "") + '</th><th>바람 m/s</th><th>돌풍</th></tr></thead><tbody>' + rows.map(r => '<tr class="' + (r.h > S.tee && r.h <= S.tee + ROUND_H ? "sel" : "") + '"><td>' + (S.step > 1 ? span3(r.h) : hh2(r.h) + "시") + " " + wx(r.wc, r.p) + "</td><td>" + fmt(r.t, 1) + "°</td><td>" + fmt(r.ap) + '°</td><td class="' + (r.p >= 0.1 ? "wet" : "") + '">' + mm(r.p) + "</td><td>" + dirName(r.wd) + " " + fmt(r.w, 1) + "</td><td>" + fmt(r.g, 1) + "</td></tr>").join("") + "</tbody></table>";
+    const rows = hourRows(), n = narrow();      // phones: gust goes into the wind cell instead of its own column
+    $("#htable").innerHTML = '<table class="htab"><thead><tr><th>시각</th><th>기온</th><th>체감</th><th>강수' + (S.step > 1 ? "<small> 3시간 합</small>" : "") + "</th><th>바람 m/s</th>" + (n ? "" : "<th>돌풍</th>") + "</tr></thead><tbody>" + rows.map(r => '<tr class="' + (r.h > S.tee && r.h <= S.tee + ROUND_H ? "sel" : "") + '"><td>' + (S.step > 1 ? span3(r.h) : hh2(r.h) + "시") + " " + wx(r.wc, r.p) + "</td><td>" + fmt(r.t, 1) + "°</td><td>" + fmt(r.ap) + '°</td><td class="' + (r.p >= 0.1 ? "wet" : "") + '">' + mm(r.p) + "</td><td>" + dirName(r.wd) + " " + fmt(r.w, 1) + (n && r.g != null ? '<small class="gust">돌풍 ' + fmt(r.g, 1) + "</small>" : "") + "</td>" + (n ? "" : "<td>" + fmt(r.g, 1) + "</td>") + "</tr>").join("") + "</tbody></table>";
   }
 
   // ---------------- map (Leaflet, loaded on demand)

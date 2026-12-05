@@ -150,3 +150,29 @@ details.card > summary { font-weight:700; color:var(--fg); font-size:1.05rem; }
 details.card:not([open]) { gap:0; }
 .card h3.small { color:var(--fg-2); }
 details.card { display:block; } details.card > * + * { margin-top:12px; } details.card > * { min-width:0; max-width:100%; }
+
+/* step 3: readable chart, touch targets, phone tab bar */
+.chart svg { max-width:100%; }
+.ax { font-size:12px; } .lab { font-size:12px; } .plab { font-size:12px; font-weight:600; }
+.htab th small { display:block; font-size:11px; }
+.htab .gust { display:block; font-size:11.5px; color:var(--muted); }
+.htab td { vertical-align:middle; }
+.seg button { min-height:40px; padding:6px 14px; }
+.chip { min-height:40px; padding:7px 14px; }
+.star-btn { min-height:42px; padding:6px 14px; }
+select.plain { min-height:40px; padding:6px 10px; }
+.links a { min-height:42px; display:inline-flex; align-items:center; }
+.item { min-height:48px; }
+.leaflet-touch .leaflet-bar a { width:40px !important; height:40px !important; line-height:40px !important; font-size:20px !important; }
+.back { display:inline-flex; align-items:center; min-height:40px; margin:-8px 0 -10px; font-weight:600; text-decoration:none; justify-self:start; padding-right:12px; }
+.ti { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; display:none; }
+.top-link { display:inline-flex; align-items:center; gap:6px; }
+@media (max-width:639px) {
+  .top-nav { position:fixed; left:0; right:0; bottom:0; z-index:1100; background:var(--surface); border-top:1px solid var(--line); display:grid; grid-template-columns:repeat(3, 1fr);
+    padding:4px max(8px, env(safe-area-inset-left)) calc(4px + env(safe-area-inset-bottom)); box-shadow:0 -2px 10px rgba(0,0,0,.06); }
+  .top-link { flex-direction:column; gap:1px; font-size:12px; padding:5px 4px; min-height:52px; justify-content:center; border-radius:12px; color:var(--fg-2); }
+  .top-link[aria-current="page"] { color:var(--accent); }
+  .ti { display:block; }
+  .top { justify-content:center; }
+  .foot { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
+}
