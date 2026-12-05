@@ -5,7 +5,7 @@
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const app = $("#app");
   const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", DOW = "일월화수목금토";
-  const MODELS = [["icon", "ICON"], ["blend", "블렌드"], ["ifs", "ECMWF"], ["aifs", "AIFS"], ["ukmo", "UKMO"], ["gfs", "GFS"], ["kma", "기상청"]];
+  const MODELS = [["blend", "추천(블렌드)"], ["icon", "독일 ICON"], ["ifs", "유럽 ECMWF"], ["aifs", "유럽 AI"], ["ukmo", "영국 UKMO"], ["gfs", "미국 GFS"], ["kma", "기상청"]];
   const FULL = { icon: "DWD ICON (독일)", blend: "블렌드 (5개 모델 성적 가중)", ifs: "ECMWF IFS (유럽)", aifs: "ECMWF AIFS (유럽, AI)", ukmo: "UKMO (영국)", gfs: "NCEP GFS (미국)", kma: "기상청 단기예보" };
   const VOTERS = ["icon", "ifs", "aifs", "gfs", "ukmo"];
   const ROUND_H = 5, WET_MM = 0.5;
@@ -19,6 +19,8 @@
 
   // ---------------- helpers
   const fmt = (v, n = 0) => v == null || Number.isNaN(v) ? "—" : v.toFixed(n);
+  const mm = v => v == null || Number.isNaN(v) ? "—" : v < 0.1 ? "–" : v.toFixed(1) + "㎜";      // "–" = no rain
+  const hh2 = h => String(h).padStart(2, "0");
   const dirName = d => d == null ? "" : ["북", "북동", "동", "남동", "남", "남서", "서", "북서"][Math.round(d / 45) % 8];
   const dow = d => new Date(d + "T12:00:00Z").getUTCDay();
   const dlabel = d => +d.slice(5, 7) + "/" + +d.slice(8, 10) + " (" + DOW[dow(d)] + ")";
@@ -80,11 +82,16 @@
     return [wet, n];
   }
   // How much the models agree for this round: rain vote and spread of the mean round temperature.
-  function certainty(fc, date, tee, v) {
+  // One "how much to trust this" level (0 낮음, 1 보통, 2 높음): model agreement on rain and temperature,
+  // the model's past score for this lead time, and how far ahead the date is.
+  function trust(fc, date, tee, v, model) {
     const ts = VOTERS.map(k => fc.models[k] && roundStats(fc, fc.models[k], date, tee)).filter(Boolean).map(r => (r.tmin + r.tmax) / 2);
     const spread = ts.length >= 2 ? Math.max(...ts) - Math.min(...ts) : 0, split = Math.min(v[0], v[1] - v[0]);
-    const level = split === 0 && spread <= 2 ? "높음" : split >= 2 || spread > 4 ? "낮음" : "보통";
-    return "예보 확실성 <b>" + level + "</b> <span class=\"small\">(모델 간 기온 차 " + spread.toFixed(1) + "°C)</span>";
+    let lvl = split === 0 && spread <= 2 ? 2 : split >= 2 || spread > 4 ? 0 : 1;
+    const lead = leadDay(date), rel = S.cur ? relFor(model, lead, regionOf(S.cur)) : null;
+    if (rel && rel.r.stars <= 2) lvl = Math.min(lvl, 1); if (rel && rel.r.stars <= 1) lvl = 0;
+    if (lead > 5) lvl = Math.min(lvl, 1); if (lead > 8) lvl = 0;
+    return { lvl, label: ["낮음", "보통", "높음"][lvl], spread, rel, lead };
   }
   const leadDay = date => Math.max(1, Math.round((Date.parse(date + "T00:00:00Z") - Date.parse(todayKST() + "T00:00:00Z")) / 864e5) + 1);
   function nextSaturday(ds) { return ds.find(d => dow(d) === 6) || ds[0]; }
@@ -162,8 +169,8 @@
     if (!x && model === "kma") return '<div class="badge"><b>신뢰도 검증 준비 중</b><span class="small muted">기상청 단기예보는 2026-11-10부터 예보를 모으고 있습니다. 며칠 뒤부터 점수가 나옵니다.</span></div>';
     if (!x) return '<div class="badge"><b>이 리드타임의 검증 자료 없음</b></div>';
     const r = x.r;
-    return '<details class="badge"><summary><span class="stars" aria-label="별 ' + r.stars + '개">' + "★".repeat(r.stars) + "☆".repeat(5 - r.stars) + "</span> <b>신뢰도 " + r.score + "점</b> <span class=\"small muted\">" + leadName(d) + " 예보 · " + esc(x.region) + " 기준</span></summary>" +
-      '<span class="small">기온 평균오차 ' + r.t_mae.toFixed(1) + "°C (" + (r.t_bias >= 0 ? "+" : "") + r.t_bias.toFixed(1) + " 치우침) · 풍속 평균오차 " + r.w_mae.toFixed(1) + " m/s · 12시간 강수 적중(ETS) " + r.ets.toFixed(2) + (r.fbi != null ? " · 비 예보 빈도 " + r.fbi.toFixed(1) + "배" : "") + "</span>" +
+    return '<details class="badge"><summary><span class="stars" aria-label="별 ' + r.stars + '개">' + "★".repeat(r.stars) + "☆".repeat(5 - r.stars) + "</span> <b>과거 성적 " + r.score + "점</b> <span class=\"small muted\">" + leadName(d) + " 예보 · " + esc(x.region) + " 기준</span></summary>" +
+      '<span class="small">기온 평균오차 ' + r.t_mae.toFixed(1) + "°C (" + (r.t_bias >= 0 ? "+" : "") + r.t_bias.toFixed(1) + " 치우침) · 풍속 평균오차 " + r.w_mae.toFixed(1) + " m/s · 비 맞힘 점수 " + r.ets.toFixed(2) + "(1에 가까울수록 좋음)" + (r.fbi != null ? " · 비 예보 빈도 " + r.fbi.toFixed(1) + "배" : "") + "</span>" +
       '<span class="small muted">최근 ' + S.rel.init_dates + "일(" + esc(S.rel.period) + ") 검증 · " + (x.region === "전국" && reg !== "전국" ? esc(reg) + " 표본이 적어 전국 값 · " : "") + '<a href="#info">산출 방법과 성적표</a></span></details>';
   }
   // The model shown for a date: the chosen one, or — when it has no forecast that far ahead — the first that has.
@@ -172,6 +179,23 @@
   const viewModel = (fc, d) => hasDay(fc, S.model, d) ? S.model : FALLBACK.find(k => hasDay(fc, k, d)) || S.model;
   const short = k => (MODELS.find(x => x[0] === k) || [k, k])[1];
   function lastDay(fc, k) { const ds = dates(fc).filter(d => hasDay(fc, k, d)); return ds.length ? leadDay(ds[ds.length - 1]) : 0; }
+  // Big one-line answer to "will it rain on my round?" — round total (shown model) plus how many models say rain.
+  function verdict(fc, m, rs, v, date, tee) {
+    const p = rs.p || 0, n = v[1], wet = v[0], few = n < 2;
+    const i0 = fc.time.indexOf(date + "T" + hh2(tee) + ":00"), snow = i0 >= 0 && m.wc && m.wc.slice(i0, i0 + ROUND_H + 1).some(c => c >= 71 && c < 78);
+    const windy = (rs.wmax != null && rs.wmax >= 7) || (rs.g != null && rs.g >= 12);
+    let k, icon, title, tip;
+    if (snow && p >= 0.5) { k = "wet"; icon = "❄️"; title = "눈 소식이 있어요"; tip = "길이 미끄러울 수 있어요. 골프장에 운영 여부를 물어보세요"; }
+    else if (p >= 10) { k = "wet"; icon = "☔"; title = "비가 많이 와요"; tip = "라운드가 힘들 수 있어요. 일정을 다시 생각해 보세요"; }
+    else if (p >= 3 || (p >= 1 && (few || wet * 2 > n))) { k = "wet"; icon = "☔"; title = "비 올 가능성 높아요"; tip = "우의·우산 꼭 챙기세요"; }
+    else if (p < 0.5 && (few || wet <= 1)) {
+      if (windy) { k = "windy"; icon = "💨"; title = "비 걱정은 없지만 바람이 세요"; tip = "한 클럽 길게, 낮은 탄도로 공략해 보세요"; }
+      else if (rs.tmax >= 25) { k = "good"; icon = "☀️"; title = "비 걱정 없어요"; tip = "반팔 골프 ⛳ 선크림 챙기세요"; }
+      else if ((rs.ap != null ? rs.ap : rs.tmin) <= 0) { k = "good"; icon = "🧤"; title = "비 걱정 없어요"; tip = "쌀쌀해요. 따뜻하게 입고 핫팩도 챙기세요"; }
+      else { k = "good"; icon = "🌤️"; title = "비 걱정 없어요"; tip = "즐거운 라운드 되세요 ⛳"; }
+    } else { k = "mixed"; icon = "🌦️"; title = "오락가락해요"; tip = p < 1 ? "와도 1㎜ 미만, 거의 못 느끼는 비예요. 출발 전 다시 확인하세요" : "출발 전에 다시 확인하세요"; }
+    return { k, icon, title, tip, p };
+  }
   function drawCourse() {
     const c = S.cur, fc = S.fc, ds = dates(fc).filter(d => FALLBACK.concat("kma").some(k => hasDay(fc, k, d)));
     if (!ds.includes(S.date)) S.date = ds[0];
@@ -179,34 +203,44 @@
     const favs = store.get("favs", []), isFav = favs.includes(c.id);
     const tees = []; for (let h = 5; h <= 15; h++) tees.push(h);
     const rs = roundStats(fc, m, S.date, S.tee), v = votes(fc, S.date, S.tee), init = S.meta.models[vk] && S.meta.models[vk].init;
-    const st = dayStats(fc, m, S.date), noData = st.n < 6;
+    const st = dayStats(fc, m, S.date), noData = st.n < 6, far = leadDay(S.date) > 8;
     const native = nativeStep(vk, S.date);
-    let h = '<div class="row between"><div><h1>' + esc(c.name) + '</h1><p class="muted small">' + esc(place(c)) + " · 해발 " + c.elev + " m" + (c.type.length ? " · " + esc(c.type.join("·")) : "") + '</p></div><button class="star-btn" id="fav" aria-pressed="' + isFav + '">' + (isFav ? "★ 즐겨찾기" : "☆ 즐겨찾기") + "</button></div>";
-    h += '<section class="card"><div class="chips" role="group" aria-label="날씨 모델">' + MODELS.filter(([k]) => fc.models[k]).map(([k, l]) => '<button class="chip" data-model="' + k + '" aria-pressed="' + (k === vk) + '">' + l + "</button>").join("") + "</div>" +
-      (vk !== S.model ? '<p class="note">' + esc(short(S.model)) + " 예보는 " + (lastDay(fc, S.model) ? lastDay(fc, S.model) + "일까지라 " : "이 날짜가 없어 ") + esc(short(vk)) + " 예보로 보여 드려요.</p>" : "") +
-      '<p class="small muted">' + esc(FULL[vk]) + (init ? " · " + esc(initLabel(init)) + " 실행" : "") + "</p>" + relBadge(vk, S.date) + "</section>";
-    // days
-    h += '<div class="days" role="group" aria-label="날짜">' + ds.map(d => { const s = dayStats(fc, fc.models[viewModel(fc, d)], d), w = dow(d), far = leadDay(d) > 8;
-      return '<button class="day' + (far ? " far" : "") + '" data-date="' + d + '" aria-pressed="' + (d === S.date) + '"><span class="dow ' + (w === 6 ? "sat" : w === 0 ? "sun" : "") + '">' + DOW[w] + (far ? '<i class="ref">참고</i>' : "") + '</span><span class="muted small">' + +d.slice(5, 7) + "/" + +d.slice(8, 10) + "</span>" + (s.n >= 6 ? wx(s.wc, null) + '<span class="num">' + fmt(s.tmax) + "° <span class=\"muted\">" + fmt(s.tmin) + '°</span></span><span class="pr' + (s.p >= 1 ? "" : " dry") + '">' + (s.p >= 0.1 ? s.p.toFixed(1) : "0") + "</span>" : '<span class="muted small">예보<br>없음</span>') + "</button>"; }).join("") + "</div>";
-    // round summary
-    h += '<section class="card"><div class="row between"><h2>' + dlabel(S.date) + ' 라운드</h2><label class="small">티업 <select class="plain" id="tee">' + tees.map(t => '<option value="' + t + '"' + (t === S.tee ? " selected" : "") + ">" + String(t).padStart(2, "0") + ":00</option>").join("") + "</select></label></div>";
-    if (leadDay(S.date) > 8) h += '<p class="note">8일 뒤부터는 참고용입니다. 기온의 큰 흐름은 볼 만하지만, 비가 오는 날과 시각은 거의 맞지 않습니다.</p>';
-    if (!rs) h += '<p class="muted">' + (noData ? "이 모델은 이 날짜의 예보가 없습니다. 다른 모델을 골라 보세요." : "이 시각의 예보가 없습니다.") + "</p>";
+    // 1. name
+    let h = '<div class="row between nowrap"><div class="ttl"><h1>' + esc(c.name) + '</h1><p class="muted small">' + esc(place(c)) + " · 해발 " + c.elev + " m" + (c.type.length ? " · " + esc(c.type.join("·")) : "") + '</p></div><button class="star-btn" id="fav" aria-pressed="' + isFav + '">' + (isFav ? "★ 즐겨찾기" : "☆ 즐겨찾기") + "</button></div>";
+    // 2. date strip
+    h += '<div class="days" role="group" aria-label="날짜">' + ds.map(d => { const s = dayStats(fc, fc.models[viewModel(fc, d)], d), w = dow(d), fr = leadDay(d) > 8;
+      return '<button class="day' + (fr ? " far" : "") + '" data-date="' + d + '" aria-pressed="' + (d === S.date) + '"><span class="dow ' + (w === 6 ? "sat" : w === 0 ? "sun" : "") + '">' + DOW[w] + (fr ? '<i class="ref">참고</i>' : "") + '</span><span class="muted small">' + +d.slice(5, 7) + "/" + +d.slice(8, 10) + "</span>" + (s.n >= 6 ? wx(s.wc, null) + '<span class="num">' + fmt(s.tmax) + "° <span class=\"muted\">" + fmt(s.tmin) + '°</span></span><span class="pr' + (s.p >= 1 ? "" : " dry") + '">' + mm(s.p) + "</span>" : '<span class="muted small">예보<br>없음</span>') + "</button>"; }).join("") + "</div>";
+    // 3. tee time and verdict
+    const vd = rs ? verdict(fc, m, rs, v, S.date, S.tee) : null;
+    h += '<section class="card round' + (vd ? " v-" + vd.k : "") + '"><div class="row between"><h2>' + dlabel(S.date) + ' 라운드</h2><label class="tee">티업 <select class="plain" id="tee">' + tees.map(t => '<option value="' + t + '"' + (t === S.tee ? " selected" : "") + ">" + hh2(t) + ":00</option>").join("") + "</select></label></div>";
+    if (!rs) h += '<p class="muted">' + (noData ? "이 날짜의 예보가 없습니다." : "이 시각의 예보가 없습니다.") + "</p>";
     else {
+      h += '<div class="vd" role="status"><span class="vd-ic" aria-hidden="true">' + vd.icon + '</span><div><b class="vd-t">' + esc(vd.title) + '</b><span class="vd-tip">' + esc(vd.tip) + "</span></div></div>";
+      h += '<p class="vd-sub small">' + hh2(S.tee) + "~" + hh2(S.tee + ROUND_H) + "시 강수 합계 <b>" + (rs.p != null && rs.p >= 0.1 ? rs.p.toFixed(1) + "㎜" : "비 없음") + "</b>" + (v[1] >= 2 ? " · " + v[1] + "개 모델 중 <b>" + v[0] + "개</b>가 비" : "") + (far ? " · 8일 뒤라 참고만 하세요" : "") + "</p>";
+      if (vk !== S.model) h += '<p class="note">' + esc(short(S.model)) + " 예보는 " + (lastDay(fc, S.model) ? lastDay(fc, S.model) + "일까지라 " : "이 날짜가 없어 ") + esc(short(vk)) + " 예보로 보여 드려요.</p>";
       const wet = rs.p != null && rs.p >= WET_MM;
-      h += '<div class="summary"><div class="stat' + (wet ? " rainy" : "") + '"><span>강수 (' + ROUND_H + "시간)</span><b>" + fmt(rs.p, 1) + ' mm</b><span>시간당 최대 ' + fmt(rs.pmax, 1) + '</span></div><div class="stat"><span>기온</span><b>' + fmt(rs.tmin) + "~" + fmt(rs.tmax) + '°</b><span>체감 최저 ' + fmt(rs.ap) + '°</span></div><div class="stat"><span>바람</span><b>' + fmt(rs.w, 1) + ' m/s</b><span>' + dirName(rs.wd) + "풍 · 최대 " + fmt(rs.wmax, 1) + '</span></div><div class="stat"><span>돌풍</span><b>' + (rs.g == null ? "—" : fmt(rs.g, 1) + " m/s") + "</b><span>" + (rs.g == null ? "이 모델은 자료 없음" : "순간 최대") + "</span></div></div>";
-      if (v[1] >= 2) h += '<div class="verdict' + (v[0] * 2 > v[1] ? " wet" : "") + '">' + String(S.tee).padStart(2, "0") + "~" + String(S.tee + ROUND_H).padStart(2, "0") + "시에 <b>" + v[1] + "개 모델 중 " + v[0] + "개</b>가 비(" + WET_MM + " mm 이상)를 예보합니다." + (v[0] === 0 ? " 모델들이 비 없음으로 일치합니다." : v[0] === v[1] ? " 모델들이 비로 일치합니다." : " 모델마다 다릅니다. 아래 모델 비교를 확인하세요.") + "<br>" + certainty(fc, S.date, S.tee, v) + "</div>";
+      h += '<div class="summary"><div class="stat' + (wet ? " rainy" : "") + '"><span>강수 (' + ROUND_H + "시간 합)</span><b>" + mm(rs.p) + "</b><span>" + (rs.pmax >= 0.1 ? "시간당 최대 " + mm(rs.pmax) : "비 없음") + '</span></div><div class="stat"><span>기온</span><b>' + fmt(rs.tmin) + "~" + fmt(rs.tmax) + '°</b><span>체감 최저 ' + fmt(rs.ap) + '°</span></div><div class="stat"><span>바람</span><b>' + fmt(rs.w, 1) + ' m/s</b><span>' + dirName(rs.wd) + "풍 · 최대 " + fmt(rs.wmax, 1) + '</span></div><div class="stat"><span>돌풍</span><b>' + (rs.g == null ? "—" : fmt(rs.g, 1) + " m/s") + "</b><span>" + (rs.g == null ? "이 모델은 자료 없음" : "순간 최대") + "</span></div></div>";
+      const tr = trust(fc, S.date, S.tee, v, vk), r = tr.rel && tr.rel.r;
+      h += '<details class="trust t' + tr.lvl + '"><summary>예보 믿음도 <b><i class="dot" aria-hidden="true"></i>' + tr.label + '</b></summary><ul class="small">' +
+        (v[1] >= 2 ? "<li>모델 " + v[1] + "개 중 " + v[0] + "개가 비를 예보해요. " + (v[0] === 0 || v[0] === v[1] ? "모두 같은 말이라 믿을 만해요." : "의견이 갈려요.") + "</li>" : "") +
+        "<li>모델끼리 기온 차 " + tr.spread.toFixed(1) + "°</li>" +
+        (r ? '<li>이 예보의 과거 성적 <span class="stars" aria-label="별 ' + r.stars + '개">' + "★".repeat(r.stars) + "☆".repeat(5 - r.stars) + "</span> " + r.score + "점 (" + leadName(tr.lead) + " 예보 · " + esc(tr.rel.region) + ")</li>" : "") +
+        (tr.lead > 8 ? "<li>8일 뒤 예보는 비 오는 날과 시각이 거의 맞지 않아요.</li>" : tr.lead > 5 ? "<li>6일 뒤부터는 예보가 자주 바뀌어요.</li>" : "") + "</ul></details>";
     }
     h += "</section>";
-    // hourly
+    // 4. hourly
     h += '<section class="card"><div class="row between"><h2>시간별</h2><span class="seg" role="group" aria-label="시간 간격"><button data-step="1" aria-pressed="' + (S.step === 1) + '">1시간</button><button data-step="3" aria-pressed="' + (S.step === 3) + '">3시간</button></span></div>' +
-      (native > 1 ? '<p class="note">이 날짜는 ' + esc(FULL[vk].split(" (")[0]) + "의 원자료가 " + native + "시간 간격입니다. 사이 시각은 보간한 값입니다.</p>" : "") +
-      (noData ? '<p class="muted">이 모델은 이 날짜의 예보가 없습니다.</p>' : '<div class="chart" id="chart"></div><div class="readout" id="readout"></div><h3 class="small" style="margin:12px 0 4px">시간별 표</h3><div class="scroll" id="htable"></div>') + "</section>";
-    // compare
-    h += '<section class="card"><h2>' + dlabel(S.date) + ' 모델 비교</h2><div class="scroll">' + compareTable() + '</div><p class="small muted">라운드 강수는 티업 뒤 ' + ROUND_H + "시간 합계입니다. 모델 이름을 누르면 그 모델로 바뀝니다.</p></section>";
+      (native > 1 ? '<p class="note">이 날짜는 원자료가 ' + native + "시간 간격이라 사이 시각은 계산한 값이에요.</p>" : "") +
+      (noData ? '<p class="muted">이 날짜의 예보가 없습니다.</p>' : '<div class="chart" id="chart"></div><div class="readout" id="readout"></div><h3 class="small" style="margin:12px 0 4px">시간별 표</h3><div class="scroll" id="htable"></div>') + "</section>";
+    // 5. models and reliability (collapsed)
+    h += '<details class="card more" id="mdl"' + (S.mdlOpen ? " open" : "") + '><summary>예보 모델·신뢰도 <span class="small muted">' + esc(short(vk)) + "</span></summary>" +
+      '<div class="chips" role="group" aria-label="날씨 모델">' + MODELS.filter(([k]) => fc.models[k]).map(([k, l]) => '<button class="chip" data-model="' + k + '" aria-pressed="' + (k === vk) + '">' + l + "</button>").join("") + "</div>" +
+      '<p class="small muted">' + esc(FULL[vk]) + (init ? " · " + esc(initLabel(init)) + " 실행" : "") + "</p>" + relBadge(vk, S.date) +
+      '<h3 class="small">' + dlabel(S.date) + ' 모델 비교</h3><div class="scroll">' + compareTable() + '</div><p class="small muted">라운드 강수는 티업 뒤 ' + ROUND_H + "시간 합계예요. 모델 이름을 누르면 그 모델로 바뀌어요. 잘 모르겠으면 <b>추천</b>을 보세요.</p></details>";
     // location
     h += '<section class="card"><h2>위치</h2><div id="map" aria-label="골프장 위치 지도"></div><p class="small muted">' + esc(c.addr || place(c)) + (c.tel ? " · " + esc(c.tel) : "") + '</p><div class="links"><a target="_blank" rel="noopener" href="https://map.naver.com/p/search/' + encodeURIComponent(c.name) + '">네이버 지도</a><a target="_blank" rel="noopener" href="https://map.kakao.com/link/to/' + encodeURIComponent(c.name.replace(/,/g, " ")) + "," + c.lat + "," + c.lon + '">카카오맵 길찾기</a><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + c.lat + "," + c.lon + '">구글 지도</a><a href="#map/' + encodeURIComponent(c.id) + '">날씨 지도에서 보기</a></div></section>';
     app.innerHTML = h;
+    const md = $("#mdl"); if (md) md.addEventListener("toggle", () => { S.mdlOpen = md.open; fadeHints(); });
     if (!noData) { drawChart(); drawTable(); }
     fadeHints();
     const sel = $('.day[aria-pressed="true"]'); if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: "nearest", inline: "center" });
@@ -223,9 +257,9 @@
     const data = MODELS.filter(([k]) => fc.models[k]).map(([k, l]) => { const d = dayStats(fc, fc.models[k], S.date), r = roundStats(fc, fc.models[k], S.date, S.tee); if (r && r.p > maxP) maxP = r.p; return { k, l, d, r }; });
     data.forEach(({ k, l, d, r }) => {
       rows += '<tr class="' + (k === S.view ? "sel" : "") + '"><td><button class="chip" data-model="' + k + '" aria-pressed="' + (k === S.view) + '">' + l + "</button></td>" +
-        (d.n < 6 ? '<td colspan="4" class="muted nofc">예보 없음</td>' : '<td><span class="barcell"><i style="width:' + (r && r.p ? Math.max(3, 60 * r.p / maxP) : 0) + 'px"></i><span class="' + (r && r.p >= WET_MM ? "wet" : "") + '">' + (r ? fmt(r.p, 1) : "—") + "</span></span></td><td>" + fmt(d.tmin) + "° / " + fmt(d.tmax) + '°</td><td class="' + (d.p >= 1 ? "wet" : "") + '">' + fmt(d.p, 1) + "</td><td>" + (r ? fmt(r.w, 1) : "—") + "</td>") + "</tr>";
+        (d.n < 6 ? '<td colspan="4" class="muted nofc">예보 없음</td>' : '<td><span class="barcell"><i style="width:' + (r && r.p ? Math.max(3, 60 * r.p / maxP) : 0) + 'px"></i><span class="' + (r && r.p >= WET_MM ? "wet" : "") + '">' + (r ? mm(r.p) : "—") + "</span></span></td><td>" + fmt(d.tmin) + "° / " + fmt(d.tmax) + '°</td><td class="' + (d.p >= 1 ? "wet" : "") + '">' + mm(d.p) + "</td><td>" + (r ? fmt(r.w, 1) : "—") + "</td>") + "</tr>";
     });
-    return '<table><thead><tr><th>모델</th><th>라운드 강수 mm</th><th>최저/최고</th><th>하루 강수 mm</th><th>라운드 바람 m/s</th></tr></thead><tbody>' + rows + "</tbody></table>";
+    return '<table><thead><tr><th>모델</th><th>라운드 강수</th><th>최저/최고</th><th>하루 강수</th><th>라운드 바람 m/s</th></tr></thead><tbody>' + rows + "</tbody></table>";
   }
 
   // ---------------- chart
@@ -239,6 +273,7 @@
     });
     return out.filter(r => r.t != null);
   }
+  const span3 = h => h === 0 ? "00시" : hh2(h - 3) + "–" + hh2(h) + "시";       // 3-hour total ending at h, e.g. "09–12시"
   function drawChart() {
     const rows = hourRows(), box = $("#chart"); if (!rows.length) { box.innerHTML = '<p class="muted">예보 없음</p>'; return; }
     const W = 360, L = 26, R = 8, T1 = 16, H1 = 84, G = 30, H2 = 46, G2 = 18, H3 = 30, H = T1 + H1 + G + H2 + G2 + H3 + 16;
@@ -250,7 +285,7 @@
     const step = (tmax - tmin) > 12 ? 5 : (tmax - tmin) > 6 ? 2 : 1;
     for (let v = Math.ceil(tmin / step) * step; v <= tmax; v += step) s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + y1(v) + '" y2="' + y1(v) + '"/><text class="ax" x="' + (L - 4) + '" y="' + (y1(v) + 3) + '" text-anchor="end">' + v + "°</text>";
     s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + P0 + '" y2="' + P0 + '"/><text class="ax" x="' + (L - 4) + '" y="' + (P0 + 3) + '" text-anchor="end">0</text><text class="ax" x="' + (L - 4) + '" y="' + (y2(pmax) + 3) + '" text-anchor="end">' + Math.round(pmax) + '</text><text class="ax" x="' + L + '" y="' + (T1 + H1 + G - H2 * 0 - 34) + '"></text>';
-    s += '<text class="ax" x="' + L + '" y="' + (T1 - 6) + '">기온 °C</text><text class="ax" x="' + L + '" y="' + (P0 - H2 - 5) + '">강수 mm / ' + S.step + '시간</text><text class="ax" x="' + L + '" y="' + (W0 - 2) + '">바람 m/s</text>';
+    s += '<text class="ax" x="' + L + '" y="' + (T1 - 6) + '">기온 °C</text><text class="ax" x="' + L + '" y="' + (P0 - H2 - 5) + '">강수 ㎜ (' + (S.step > 1 ? "3시간 합" : "1시간") + ')</text><text class="ax" x="' + L + '" y="' + (W0 - 2) + '">바람 m/s</text>';
     rows.forEach(r => { if (r.p > 0.04) { const bx = x(r.h) - bw + 1, by = y2(Math.min(r.p, pmax)); s += '<rect class="pbar" x="' + bx + '" y="' + by + '" width="' + Math.max(1, bw - 2) + '" height="' + (P0 - by) + '" rx="2"/>' + (r.p >= 0.3 && (S.step === 3 || r.p >= 1) ? '<text class="plab" x="' + (bx + (bw - 2) / 2) + '" y="' + (by - 2) + '" text-anchor="middle">' + r.p.toFixed(1) + "</text>" : ""); } });
     s += '<path class="tline" d="' + rows.map((r, k) => (k ? "L" : "M") + x(r.h).toFixed(1) + " " + y1(r.t).toFixed(1)).join(" ") + '"/>';
     rows.forEach(r => { if (r.h % 3 === 0) s += '<circle class="tdot" cx="' + x(r.h) + '" cy="' + y1(r.t) + '" r="2.6"/><text class="lab" x="' + x(r.h) + '" y="' + (y1(r.t) - 6) + '" text-anchor="middle">' + Math.round(r.t) + "</text>"; });
@@ -262,16 +297,18 @@
     const svg = $("svg", box), cur = $("#cur", box), show = hh => {
       const r = rows.reduce((a, b) => Math.abs(b.h - hh) < Math.abs(a.h - hh) ? b : a); S.hour = r.h;
       cur.setAttribute("x1", x(r.h)); cur.setAttribute("x2", x(r.h)); cur.setAttribute("visibility", "visible");
-      const v = S.fc.rain_votes && S.fc.rain_votes[r.i];
-      $("#readout").innerHTML = "<b>" + String(r.h).padStart(2, "0") + "시</b> " + wx(r.wc, r.p) + " 기온 " + fmt(r.t, 1) + "°" + (r.ap != null ? " (체감 " + fmt(r.ap) + "°)" : "") + " · 강수 " + fmt(r.p, 1) + " mm" + (r.pop != null ? " (확률 " + r.pop + "%)" : "") + " · 바람 " + dirName(r.wd) + " " + fmt(r.w, 1) + " m/s" + (r.g != null ? " (돌풍 " + fmt(r.g, 1) + ")" : "") + (v ? " · 비 예보 모델 " + v[0] + "/" + v[1] : "");
+      const rv = S.fc.rain_votes || [], v = Array.from({ length: S.step }, (_, j) => r.i - j).reduce((a, k) => { const x = rv[k]; return x && (!a || x[0] > a[0]) ? x : a; }, null);   // most models saying rain in the interval
+      const span = S.step > 1 ? span3(r.h) : hh2(r.h) + "시";
+      $("#readout").innerHTML = "<b>" + span + "</b> " + wx(r.wc, r.p) + " 강수 <b>" + (r.p >= 0.1 ? mm(r.p) : "없음") + "</b>" + (r.pop != null ? " (확률 " + r.pop + "%)" : "") + (v && v[1] >= 2 ? " · 모델 " + v[1] + "개 중 " + v[0] + "개 비" : "") + "<br>" + (S.step > 1 ? hh2(r.h) + "시 " : "") + "기온 " + fmt(r.t, 1) + "°" + (r.ap != null ? " (체감 " + fmt(r.ap) + "°)" : "") + " · 바람 " + dirName(r.wd) + " " + fmt(r.w, 1) + " m/s" + (r.g != null ? " (돌풍 " + fmt(r.g, 1) + ")" : "");
     };
     const at = ev => { const b = svg.getBoundingClientRect(); show(((ev.clientX - b.left) / b.width * W - L) / (W - L - R) * 24); };
     $("#hit", box).addEventListener("pointermove", at); $("#hit", box).addEventListener("pointerdown", at);
-    show(S.hour != null ? S.hour : S.tee);
+    const first = rows.find(r => r.h > S.tee) || rows[rows.length - 1];      // start inside the round
+    show(S.hour != null ? S.hour : first.h);
   }
   function drawTable() {
     const rows = hourRows();
-    $("#htable").innerHTML = '<table><thead><tr><th>시각</th><th>기온</th><th>체감</th><th>강수 mm</th><th>바람 m/s</th><th>돌풍</th></tr></thead><tbody>' + rows.map(r => '<tr class="' + (r.h >= S.tee && r.h <= S.tee + ROUND_H ? "sel" : "") + '"><td>' + String(r.h).padStart(2, "0") + "시 " + wx(r.wc, r.p) + "</td><td>" + fmt(r.t, 1) + "°</td><td>" + fmt(r.ap) + '°</td><td class="' + (r.p >= 0.1 ? "wet" : "") + '">' + fmt(r.p, 1) + "</td><td>" + dirName(r.wd) + " " + fmt(r.w, 1) + "</td><td>" + fmt(r.g, 1) + "</td></tr>").join("") + "</tbody></table>";
+    $("#htable").innerHTML = '<table><thead><tr><th>시각</th><th>기온</th><th>체감</th><th>강수' + (S.step > 1 ? " (3시간 합)" : "") + '</th><th>바람 m/s</th><th>돌풍</th></tr></thead><tbody>' + rows.map(r => '<tr class="' + (r.h > S.tee && r.h <= S.tee + ROUND_H ? "sel" : "") + '"><td>' + (S.step > 1 ? span3(r.h) : hh2(r.h) + "시") + " " + wx(r.wc, r.p) + "</td><td>" + fmt(r.t, 1) + "°</td><td>" + fmt(r.ap) + '°</td><td class="' + (r.p >= 0.1 ? "wet" : "") + '">' + mm(r.p) + "</td><td>" + dirName(r.wd) + " " + fmt(r.w, 1) + "</td><td>" + fmt(r.g, 1) + "</td></tr>").join("") + "</tbody></table>";
   }
 
   // ---------------- map (Leaflet, loaded on demand)
@@ -519,16 +556,16 @@
     app.innerHTML = '<section class="hero"><img src="icon.svg" alt=""><div><h1>골프날씨</h1><p>라운딩 가는 골프장의 비·기온·바람을 15일 뒤까지 한눈에.</p></div></section>' +
       '<section class="card"><h2>처음이라면 이렇게</h2><ol class="steps">' +
       "<li><div><b>골프장을 찾습니다</b><span>위쪽 <b style=\"display:inline\">골프장 검색</b>에서 이름을 입력합니다. 초성만 눌러도 됩니다. 예: ㅂㅇㅋㄹㅋ</span></div></li>" +
-      "<li><div><b>날짜를 고릅니다</b><span>날짜 줄에서 라운딩 날을 누릅니다. 숫자는 최고·최저 기온과 하루 강수량(mm)입니다.</span></div></li>" +
+      "<li><div><b>날짜를 고릅니다</b><span>날짜 줄에서 라운딩 날을 누릅니다. 숫자는 최고·최저 기온과 하루 강수량(㎜)입니다.</span></div></li>" +
       "<li><div><b>티업 시간을 맞춥니다</b><span>티업 시각을 고르면 그때부터 " + ROUND_H + "시간 동안의 비, 기온, 바람을 요약해 줍니다.</span></div></li>" +
-      "<li><div><b>믿을 만한지 확인합니다</b><span>별점은 그 예보가 과거에 얼마나 맞았는지입니다. 여러 모델이 같은 말을 하면 더 믿을 만합니다. 잘 모르겠으면 <b style=\"display:inline\">블렌드</b>나 <b style=\"display:inline\">ICON</b>을 보세요.</span></div></li>" +
+      "<li><div><b>한 줄 판정을 봅니다</b><span>라운드 카드 맨 위에 “비 걱정 없어요”, “비 올 가능성 높아요”처럼 결론이 나옵니다. 아래 <b style=\"display:inline\">예보 믿음도</b>(높음·보통·낮음)는 모델들이 같은 말을 하는지, 과거에 얼마나 맞았는지를 합친 것입니다.</span></div></li>" +
       "<li><div><b>자주 가는 곳은 즐겨찾기</b><span>골프장 화면의 ☆ 즐겨찾기를 누르면 첫 화면에 바로 나옵니다.</span></div></li>" +
       "<li><div><b>넓게 보고 싶으면 날씨 지도</b><span>비구름이 언제 지나가는지, 바람이 어디서 센지를 지도에서 시간대별로 볼 수 있습니다.</span></div></li></ol></section>" +
       '<section class="card"><h2>휴대폰에 앱처럼 설치하기</h2><p class="muted" style="margin:0">앱스토어 없이 홈 화면에 아이콘을 만들 수 있습니다. 무료이고, 지울 때는 일반 앱처럼 지우면 됩니다.</p><div class="install">' +
       "<div><h3>아이폰 · 아이패드</h3><ol><li><b>Safari</b>로 이 사이트를 엽니다.</li><li>아래쪽(또는 위쪽) <b>공유 버튼</b>(네모에서 화살표가 위로 나가는 모양)을 누릅니다.</li><li>목록을 내려 <b>홈 화면에 추가</b>를 누릅니다.</li><li>오른쪽 위 <b>추가</b>를 누르면 끝입니다.</li></ol><p class='small muted' style='margin:0'>카카오톡·네이버 앱 안에서 열었다면 먼저 Safari로 열어 주세요.</p></div>" +
       "<div><h3>안드로이드(갤럭시 등)</h3><ol><li><b>Chrome</b>으로 이 사이트를 엽니다.</li><li>오른쪽 위 <b>점 세 개(⋮)</b> 메뉴를 누릅니다.</li><li><b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 누릅니다.</li><li><b>설치</b>(또는 추가)를 누르면 끝입니다.</li></ol><p class='small muted' style='margin:0'>삼성 인터넷에서는 아래 메뉴(≡) → <b>현재 페이지 추가</b> → <b>홈 화면</b>입니다.</p></div></div></section>" +
       '<section class="card"><h2>화면 읽는 법</h2><ul style="margin:0;padding-left:1.2em;display:grid;gap:6px">' +
-      "<li><b>강수 mm</b> — 1 mm 미만은 거의 안 느껴지는 비, 1~3 mm는 우산이 필요한 비, 그 이상은 라운딩이 불편한 비입니다.</li>" +
+      "<li><b>라운드 강수 ㎜</b>(라운드 " + ROUND_H + "시간 합계 기준) — 1㎜ 미만은 거의 못 느끼는 비, 1~3㎜는 우산이 필요한 비, 그 이상은 라운딩이 불편한 비입니다. 판정 문구도 이 기준을 씁니다. 비가 없으면 “–”로 표시합니다.</li>" +
       "<li><b>바람 m/s</b> — 3 이하는 약함, 4~6은 클럽 선택에 영향, 7 이상은 강풍입니다. 화살표는 바람이 불어 가는 방향입니다.</li>" +
       "<li><b>돌풍 m/s</b> — 바람은 10분쯤의 평균이고, 돌풍은 그 사이 순간적으로 가장 세게 부는 바람입니다. 둘의 차이가 크면 잠잠하다가 갑자기 세게 부는 날이라 거리 맞추기가 어렵습니다. 돌풍 10 이상이면 바람 센 날로 보세요. 돌풍은 예보가 어려워 참고용입니다.</li>" +
       "<li><b>5개 모델 중 몇 개가 비</b> — 많을수록 비 올 가능성이 높습니다.</li>" +

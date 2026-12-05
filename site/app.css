@@ -131,3 +131,22 @@ button.item { cursor:pointer; }
 .more > summary { font-size:1rem; font-weight:700; color:var(--fg); padding:4px 0; } .more[open] > summary { margin-bottom:8px; }
 .more > .prose { padding-bottom:4px; }
 td.nofc { text-align:left; }
+
+/* round verdict */
+.nowrap { flex-wrap:nowrap; align-items:flex-start; } .ttl { min-width:0; } .star-btn { flex:none; }
+.tee { font-size:14px; display:inline-flex; align-items:center; gap:6px; }
+.vd { display:flex; gap:12px; align-items:center; }
+.vd-ic { font-size:40px; line-height:1; flex:none; }
+.vd-t { display:block; font-size:1.3rem; line-height:1.3; letter-spacing:-0.01em; }
+.vd-tip { display:block; color:var(--fg-2); font-size:14.5px; }
+.vd-sub { color:var(--fg-2); background:var(--surface-2); border-radius:10px; padding:7px 10px; }
+.round.v-wet .vd-t { color:var(--rain); }
+.trust > summary { font-size:15px; color:var(--fg); padding:2px 0; }
+.trust > summary b { display:inline-flex; align-items:center; gap:5px; margin-left:4px; }
+.trust .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+.trust.t2 .dot { background:#2f9e5b; } .trust.t1 .dot { background:#e0a100; } .trust.t0 .dot { background:#d6453d; }
+.trust ul { margin:6px 0 0; padding-left:1.2em; display:grid; gap:3px; color:var(--fg-2); }
+details.card > summary { font-weight:700; color:var(--fg); font-size:1.05rem; }
+details.card:not([open]) { gap:0; }
+.card h3.small { color:var(--fg-2); }
+details.card { display:block; } details.card > * + * { margin-top:12px; } details.card > * { min-width:0; max-width:100%; }
