@@ -220,3 +220,34 @@ select.plain { min-height:40px; padding:6px 10px; }
 .leaflet-tooltip.favtip { font-size:12px; font-weight:700; padding:1px 6px; border-radius:8px; border:1px solid var(--accent); color:#14201a; box-shadow:none; }
 .leaflet-tooltip.favtip.me { background:#ffd23f; border-color:#14201a; }
 @media (prefers-color-scheme: dark) { .leaflet-tile-pane { filter:brightness(.62) saturate(.7) contrast(1.08); } }
+
+/* step 5: pixel icons, golf-ball mascot, cheerful cards */
+.wx.px { width:24px; height:24px; vertical-align:-6px; image-rendering:pixelated; }
+.day svg.wx { width:32px; height:32px; }
+.mascot { display:inline-block; flex:none; line-height:0; }
+.mascot svg { width:48px; height:48px; image-rendering:pixelated; }
+.vd-ball svg { width:64px; height:64px; }
+.hello-ball svg { width:72px; height:72px; }
+.loading { display:grid; justify-items:center; gap:8px; padding:40px 0; }
+.bounce svg { animation:bob 1s ease-in-out infinite; }
+@keyframes bob { 50% { transform:translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .bounce svg { animation:none; } }
+.empty { display:flex; align-items:center; gap:10px; padding:8px 4px; }
+.round.v-good { background:linear-gradient(165deg, #fff6cf 0%, #e6f4ff 75%); border-color:#f1dc8a; }
+.round.v-windy { background:linear-gradient(165deg, #e9f8ef 0%, #e6f4ff 80%); border-color:#bfe3cd; }
+.round.v-wet { background:linear-gradient(165deg, #e3efff 0%, #f1f6fb 80%); border-color:#bcd5f2; }
+.round.v-mixed { background:linear-gradient(165deg, #f0f4f8 0%, #fff8e3 90%); }
+.round .stat, .round .vd-sub { background:rgba(255,255,255,.7); }
+.fav.v-good { background:linear-gradient(165deg, #fffbe6, #eef7ff); }
+.fav.v-wet { background:linear-gradient(165deg, #eaf3ff, var(--surface)); }
+@media (prefers-color-scheme: dark) {
+  .round.v-good { background:linear-gradient(165deg, #2a2510 0%, #12202b 80%); border-color:#4a4220; }
+  .round.v-windy { background:linear-gradient(165deg, #10261b 0%, #12202b 80%); border-color:#24432f; }
+  .round.v-wet { background:linear-gradient(165deg, #10213a 0%, #151b18 85%); border-color:#22406a; }
+  .round.v-mixed { background:linear-gradient(165deg, #1b2228 0%, #241f12 90%); }
+  .round .stat, .round .vd-sub { background:rgba(0,0,0,.28); }
+  .fav.v-good { background:linear-gradient(165deg, #25210f, #131c22); }
+  .fav.v-wet { background:linear-gradient(165deg, #10203a, var(--surface)); }
+  .top { border-bottom:2px solid #2f6b4f; }
+}
+.top { box-shadow:0 1px 0 rgba(0,0,0,.02); }

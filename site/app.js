@@ -40,18 +40,83 @@
   // "성남시분당구" → "성남시 분당구"
   const sgg = s => String(s || "").replace(/^(\S+?시)(\S+[구군])$/, "$1 $2");
   const place = c => c.sido + " " + sgg(c.sigungu);
-  function wx(code, p) {
+  function wx(code, p, hour) {
     const wet = (p != null && p >= 0.1) || (code >= 51 && code < 70) || (code >= 80 && code < 83) || code >= 95, snow = code >= 71 && code < 78;
-    const cloud = '<path class="cloud" d="M7 18a4 4 0 0 1 .6-7.9A5.5 5.5 0 0 1 18 9.2 4.4 4.4 0 0 1 17.5 18z"/>';
-    let g;
-    if (snow) g = cloud + '<circle class="flake" cx="9" cy="21" r="1.2"/><circle class="flake" cx="13" cy="22" r="1.2"/><circle class="flake" cx="17" cy="21" r="1.2"/>';
-    else if (wet) g = cloud + '<path class="drop" d="M9 20l-1 3M13 20l-1 3M17 20l-1 3"/>';
-    else if (code === 0 || code == null) g = '<circle class="sun" cx="12" cy="12" r="5"/>';
-    else if (code <= 2) g = '<circle class="sun" cx="8.5" cy="8.5" r="4"/>' + cloud;
-    else g = cloud;
-    const label = snow ? "눈" : wet ? "비" : code === 0 || code == null ? "맑음" : code <= 2 ? "구름 조금" : "흐림";
-    return '<svg class="wx" viewBox="0 0 24 24" role="img" aria-label="' + label + '">' + g + "</svg>";
+    const night = hour != null && (hour < 6 || hour >= 19);
+    return PX.icon(snow ? "snow" : wet ? "rain" : code === 0 || code == null ? (night ? "moon" : "sun") : code <= 2 ? (night ? "partn" : "part") : "cloud");
   }
+  // ---------------- pixel art (same style as icon.svg / tools/make_icon.py): weather icons and the golf-ball mascot
+  const PX = (() => {
+    const grid = n => Array.from({ length: n }, () => Array(n).fill(null));
+    const put = (G, x, y, c) => { if (y >= 0 && y < G.length && x >= 0 && x < G.length) G[y][x] = c; };
+    const disc = (n, cx, cy, r) => { const o = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) o.push([x, y]); return o; };
+    const rect = (x0, y0, x1, y1) => { const o = []; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) o.push([x, y]); return o; };
+    function shape(G, pts, fill, line) {
+      const k = new Set(pts.map(([x, y]) => x + "," + y));
+      pts.forEach(([x, y]) => put(G, x, y, fill));
+      if (line) pts.forEach(([x, y]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { if (!k.has((x + dx) + "," + (y + dy))) put(G, x + dx, y + dy, line); }));
+    }
+    function svg(G, cls, label) {
+      let s = ""; G.forEach((row, y) => { for (let x = 0; x < row.length;) { const c = row[x]; let w = 1; while (x + w < row.length && row[x + w] === c) w++; if (c) s += '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="1" fill="' + c + '"/>'; x += w; } });
+      return '<svg class="' + cls + '" viewBox="0 0 ' + G.length + " " + G.length + '" shape-rendering="crispEdges" role="img" aria-label="' + label + '">' + s + "</svg>";
+    }
+    const N = 16, Y = "#ffcf33", O = "#ef9f00", K = "#5a3a10", P = "#ff9a7a";
+    function sun(G, cx, cy, r, face) {
+      shape(G, disc(N, cx, cy, r), Y, O);
+      const d = Math.round(r + 2.4); [[0, -d], [0, d], [-d, 0], [d, 0]].forEach(([dx, dy]) => put(G, Math.round(cx + dx), Math.round(cy + dy), Y));
+      const e = Math.round(r * 0.72) + 1; [[-e, -e], [e, e], [e, -e], [-e, e]].forEach(([dx, dy]) => put(G, Math.round(cx + dx), Math.round(cy + dy), Y));
+      if (face) { const x = Math.round(cx), y = Math.round(cy); [[x - 2, y - 1], [x + 1, y - 1], [x - 2, y + 1], [x - 1, y + 2], [x, y + 2], [x + 1, y + 1]].forEach(([a, b]) => put(G, a, b, K)); put(G, x - 3, y + 1, P); put(G, x + 2, y + 1, P); }
+    }
+    function cloud(G, oy, fill, line, face) {
+      shape(G, disc(N, 5, 9 + oy, 2.6).concat(disc(N, 8.6, 7 + oy, 3.3), disc(N, 12, 9.3 + oy, 2.4), rect(3, 9 + oy, 13, 11 + oy)), fill, line);
+      if (face) { put(G, 6, 9 + oy, K); put(G, 10, 9 + oy, K); put(G, 7, 10 + oy, K); put(G, 8, 10 + oy, K); put(G, 9, 10 + oy, K); put(G, 5, 10 + oy, P); put(G, 11, 10 + oy, P); }
+    }
+    function moon(G, cx, cy, r) {
+      const cut = new Set(disc(N, cx + r * 0.55, cy - r * 0.45, r * 0.82).map(([x, y]) => x + "," + y));
+      shape(G, disc(N, cx, cy, r).filter(([x, y]) => !cut.has(x + "," + y)), "#ffe58a", "#d9a93a");
+      put(G, Math.round(cx - r * 0.45), Math.round(cy + r * 0.1), P);
+    }
+    const cache = new Map();
+    function icon(kind) {
+      if (cache.has(kind)) return cache.get(kind);
+      const G = grid(N), W = "#ffffff", B = "#a9c8e2", GR = "#e3e9ee", GL = "#93a5b3";
+      if (kind === "sun") sun(G, 7.5, 7.5, 4.3, true);
+      else if (kind === "moon") { moon(G, 8, 8, 5.2); put(G, 13, 3, "#ffe58a"); put(G, 2, 4, "#ffe58a"); put(G, 13, 12, "#ffe58a"); }
+      else if (kind === "part") { sun(G, 5, 5, 3, false); cloud(G, 2, W, B, true); }
+      else if (kind === "partn") { moon(G, 5, 5, 3.6); cloud(G, 2, W, B, true); }
+      else if (kind === "cloud") cloud(G, 1, GR, GL, true);
+      else if (kind === "rain") { cloud(G, -2, GR, GL, true); [[4, 13], [8, 12], [12, 13]].forEach(([x, y]) => { put(G, x, y, "#7fbdf7"); put(G, x, y + 1, "#2a78d6"); put(G, x - 1, y + 1, "#2a78d6"); put(G, x, y + 2, "#1f55b5"); put(G, x - 1, y + 2, "#1f55b5"); }); }
+      else if (kind === "snow") { cloud(G, -2, W, B, true); [[4, 13], [8, 12], [12, 13]].forEach(([x, y]) => { put(G, x, y, "#8cc4f2"); put(G, x - 1, y + 1, "#8cc4f2"); put(G, x + 1, y + 1, "#8cc4f2"); put(G, x, y + 2, "#8cc4f2"); put(G, x, y + 1, W); }); }
+      const lab = { sun: "맑음", moon: "맑은 밤", part: "구름 조금", partn: "구름 조금", cloud: "흐림", rain: "비", snow: "눈" }[kind];
+      const out = svg(G, "wx px", lab); cache.set(kind, out); return out;
+    }
+    // golf-ball mascot, 24 px: moods sunny (sunglasses), rainy (umbrella), windy (squint + wind lines), mixed, hello
+    function ball(mood) {
+      const key = "b" + mood; if (cache.has(key)) return cache.get(key);
+      const M = 24, G = grid(M), cx = 12, cy = 13;
+      shape(G, disc(M, cx, cy, 9.3), "#ffffff", "#7f948a");
+      [[6, 9], [17, 8], [5, 14], [19, 14], [8, 20], [16, 20], [12, 6], [12, 21]].forEach(([x, y]) => put(G, x, y, "#d6e0db"));
+      [[6, 7], [7, 6], [8, 5]].forEach(([x, y]) => put(G, x, y, "#eef3f0"));
+      const smile = () => [[9, 16], [10, 17], [11, 17], [12, 17], [13, 17], [14, 16]].forEach(([x, y]) => put(G, x, y, K));
+      const blush = () => { put(G, 7, 15, P); put(G, 8, 15, P); put(G, 15, 15, P); put(G, 16, 15, P); };
+      if (mood === "sunny") { for (let x = 7; x <= 16; x++) put(G, x, 12, "#1f2a1a"); [[8, 13], [9, 13], [10, 13], [13, 13], [14, 13], [15, 13]].forEach(([x, y]) => put(G, x, y, "#1f2a1a")); put(G, 8, 12, "#5d7a8c"); put(G, 13, 12, "#5d7a8c"); smile(); blush(); }
+      else if (mood === "rainy") {
+        [[9, 13], [14, 13]].forEach(([x, y]) => put(G, x, y, K)); [[10, 17], [11, 16], [12, 16], [13, 17]].forEach(([x, y]) => put(G, x, y, K)); blush();
+        const can = []; for (let y = 1; y <= 4; y++) for (let x = 12 - y * 2 - 1; x <= 12 + y * 2; x++) can.push([x, y + 1]);
+        shape(G, can, "#ff5c5c", "#c63b3b"); for (let y = 6; y <= 6; y++) put(G, 12, y, "#5a3a10"); put(G, 6, 3, "#ff8f8f");
+        [[2, 9], [3, 11], [21, 10], [20, 12], [22, 14]].forEach(([x, y]) => put(G, x, y, "#2a78d6"));
+      } else if (mood === "windy") {
+        [[8, 12], [9, 13], [8, 14], [15, 12], [14, 13], [15, 14]].forEach(([x, y]) => put(G, x, y, K)); [[10, 17], [11, 17], [12, 17], [13, 17]].forEach(([x, y]) => put(G, x, y, K)); blush();
+        [[0, 8, 4], [1, 12, 3], [0, 18, 4]].forEach(([x, y, w]) => { for (let k = 0; k < w; k++) put(G, x + k, y, "#7fbdf7"); });
+        [[19, 6, 4], [20, 22, 3]].forEach(([x, y, w]) => { for (let k = 0; k < w; k++) put(G, x + k, y, "#7fbdf7"); });
+      } else if (mood === "mixed") { [[9, 13], [14, 13]].forEach(([x, y]) => put(G, x, y, K)); [[10, 17], [11, 17], [12, 17], [13, 17]].forEach(([x, y]) => put(G, x, y, K)); blush(); shape(G, disc(M, 18, 4, 2).concat(disc(M, 21, 3.5, 2.3), [[17, 6], [22, 6]]), "#e3e9ee", "#93a5b3"); }
+      else { [[9, 12], [9, 13], [14, 12], [14, 13]].forEach(([x, y]) => put(G, x, y, K)); smile(); blush(); for (let y = 2; y <= 6; y++) put(G, 19, y, "#ffffff"); shape(G, [[20, 2], [21, 2], [22, 2], [20, 3], [21, 3], [20, 4]], "#ff5c5c"); }
+      const out = svg(G, "ball", ""); cache.set(key, out); return out;
+    }
+    return { icon, ball };
+  })();
+  const mascot = (mood, cls) => '<span class="mascot ' + (cls || "") + '" aria-hidden="true">' + PX.ball(mood) + "</span>";
+  const loadingHtml = msg => '<div class="loading">' + mascot("hello", "bounce") + '<p class="muted">' + msg + "</p></div>";
   async function getFc(id) {
     if (S.cache.has(id)) return S.cache.get(id);
     const r = await fetch("data/fc/" + encodeURIComponent(id) + ".json"); if (!r.ok) throw new Error("fc");
@@ -103,7 +168,8 @@
     return { lvl, label: ["낮음", "보통", "높음"][lvl], spread, rel, lead };
   }
   const leadDay = date => Math.max(1, Math.round((Date.parse(date + "T00:00:00Z") - Date.parse(todayKST() + "T00:00:00Z")) / 864e5) + 1);
-  function nextSaturday(ds) { return ds.find(d => dow(d) === 6) || ds[0]; }
+  // next Saturday; on a Saturday afternoon the rounds are over, so the one after
+  function nextSaturday(ds) { const t = todayKST(), late = new Date(Date.now() + 9 * 3600e3).getUTCHours() >= 14; return ds.find(d => dow(d) === 6 && !(late && d === t)) || ds.find(d => dow(d) === 6) || ds[0]; }
 
   // ---------------- search
   function search(raw, limit) {
@@ -124,7 +190,6 @@
   const itemHtml = (c, extra) => '<li><a class="item" href="#c/' + encodeURIComponent(c.id) + '"><span><b>' + esc(c.name) + "</b></span><small>" + esc(place(c)) + (extra ? " · " + esc(extra) : "") + "</small></a></li>";
 
   // ---------------- home
-  const mascot = (mood, cls) => "";
   const REGIONS = ["수도권", "강원", "충청", "영남", "호남", "제주"];
   // Round verdict for a course, date and tee (the shown model falls back like on the course page).
   function roundOf(fc, d, t) {
@@ -166,7 +231,7 @@
     let all = false;
     const show = () => {
       const r = search(q.value, all ? 999 : 10); $("#home-rest").hidden = !!q.value.trim();
-      res.innerHTML = r.length ? r.map(x => itemHtml(x.c, x.hit ? "다른 이름: " + x.hit : "")).join("") + (r.total > r.length ? '<li><button class="item more-btn" id="q-all">' + r.total + "곳 모두 보기 ›</button></li>" : "") : q.value.trim() ? '<li class="muted small">찾는 골프장이 없습니다. 이름의 일부나 초성으로 다시 찾아보세요.</li>' : "";
+      res.innerHTML = r.length ? r.map(x => itemHtml(x.c, x.hit ? "다른 이름: " + x.hit : "")).join("") + (r.total > r.length ? '<li><button class="item more-btn" id="q-all">' + r.total + "곳 모두 보기 ›</button></li>" : "") : q.value.trim() ? '<li class="empty">' + mascot("mixed") + '<span class="muted small">찾는 골프장이 없어요. 이름의 일부나 초성으로 다시 찾아보세요.</span></li>' : "";
     };
     q.addEventListener("input", () => { all = false; show(); });
     res.addEventListener("click", ev => { if (ev.target.closest("#q-all")) { all = true; show(); } });
@@ -222,7 +287,7 @@
     const [id, hd, ht] = arg.split("/"), c = S.byId.get(id);
     if (!c) { app.innerHTML = '<p>골프장을 찾지 못했습니다. <a href="#/">처음으로</a></p>'; return; }
     S.cur = c; document.title = c.name + " · 골프날씨";
-    app.innerHTML = '<p class="muted">예보를 불러오는 중…</p>';
+    app.innerHTML = loadingHtml("예보를 불러오는 중…");
     try { S.fc = await getFc(id); } catch (e) { app.innerHTML = '<p>이 골프장의 예보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요. <a href="#/">처음으로</a></p>'; return; }
     const rec = store.get("recent", []).filter(x => x !== id); rec.unshift(id); store.set("recent", rec.slice(0, 8));
     if (!S.fc.models[S.model]) S.model = "blend";
@@ -295,8 +360,8 @@
     h += '<section class="card round' + (vd ? " v-" + vd.k : "") + '"><div class="row between"><h2>' + dlabel(S.date) + ' 라운드</h2><label class="tee">티업 <select class="plain" id="tee">' + TEES.map(t => '<option value="' + t + '"' + (t === S.tee ? " selected" : "") + ">" + tl(t) + "</option>").join("") + "</select></label></div>";
     if (!rs) h += '<p class="muted">' + (noData ? "이 날짜의 예보가 없습니다." : "이 시각의 예보가 없습니다.") + "</p>";
     else {
-      h += '<div class="vd" role="status"><span class="vd-ic" aria-hidden="true">' + vd.icon + '</span><div><b class="vd-t">' + esc(vd.title) + '</b><span class="vd-tip">' + esc(vd.tip) + "</span></div></div>";
-      h += '<p class="vd-sub small">' + tl(S.tee) + "~" + tl((S.tee + ROUND_H) % 24) + " 강수 합계 <b>" + (rs.p != null && rs.p >= 0.1 ? rs.p.toFixed(1) + "㎜" : "비 없음") + "</b>" + (v[1] >= 2 ? " · " + v[1] + "개 모델 중 <b>" + v[0] + "개</b>가 비" : "") + (far ? " · 8일 뒤라 참고만 하세요" : "") + "</p>";
+      h += '<div class="vd" role="status">' + mascot({ good: "sunny", wet: "rainy", windy: "windy", mixed: "mixed" }[vd.k], "vd-ball") + '<div><b class="vd-t">' + vd.icon + " " + esc(vd.title) + '</b><span class="vd-tip">' + esc(vd.tip) + "</span></div></div>";
+      h += '<p class="vd-sub small">' + tl(S.tee) + "~" + tl((S.tee + ROUND_H) % 24) + " 강수 합계 <b>" + (rs.p != null && rs.p >= 0.1 ? rs.p.toFixed(1) + "㎜" : "비 없음") + "</b>" + (v[1] >= 2 ? " · " + v[1] + "개 모델 중 <b>" + v[0] + "개</b>가&nbsp;비" : "") + (far ? " · 8일 뒤라 참고만 하세요" : "") + "</p>";
       if (vk !== S.model) h += '<p class="note">' + esc(short(S.model)) + " 예보는 " + (lastDay(fc, S.model) ? lastDay(fc, S.model) + "일까지라 " : "이 날짜가 없어 ") + esc(short(vk)) + " 예보로 보여 드려요.</p>";
       const wet = rs.p != null && rs.p >= WET_MM;
       h += '<div class="summary"><div class="stat' + (wet ? " rainy" : "") + '"><span>강수 (' + ROUND_H + "시간 합)</span><b>" + mm(rs.p) + "</b><span>" + (rs.pmax >= 0.1 ? "시간당 최대 " + mm(rs.pmax) : "비 없음") + '</span></div><div class="stat"><span>기온</span><b>' + fmt(rs.tmin) + "~" + fmt(rs.tmax) + '°</b><span>체감 최저 ' + fmt(rs.ap) + '°</span></div><div class="stat"><span>바람</span><b>' + fmt(rs.w, 1) + ' m/s</b><span>' + dirName(rs.wd) + "풍 · 최대 " + fmt(rs.wmax, 1) + '</span></div><div class="stat"><span>돌풍</span><b>' + (rs.g == null ? "—" : fmt(rs.g, 1) + " m/s") + "</b><span>" + (rs.g == null ? "이 모델은 자료 없음" : "순간 최대") + "</span></div></div>";
@@ -389,7 +454,7 @@
       cur.setAttribute("x1", x(r.h)); cur.setAttribute("x2", x(r.h)); cur.setAttribute("visibility", "visible");
       const rv = S.fc.rain_votes || [], v = Array.from({ length: S.step }, (_, j) => r.i - j).reduce((a, k) => { const x = rv[k]; return x && (!a || x[0] > a[0]) ? x : a; }, null);   // most models saying rain in the interval
       const span = S.step > 1 ? span3(r.h) : hh2(r.h) + "시";
-      $("#readout").innerHTML = "<b>" + span + "</b> " + wx(r.wc, r.p) + " 강수 <b>" + (r.p >= 0.1 ? mm(r.p) : "없음") + "</b>" + (r.pop != null ? " (확률 " + r.pop + "%)" : "") + (v && v[1] >= 2 ? " · 모델 " + v[1] + "개 중 " + v[0] + "개 비" : "") + "<br>" + (S.step > 1 ? hh2(r.h) + "시 " : "") + "기온 " + fmt(r.t, 1) + "°" + (r.ap != null ? " (체감 " + fmt(r.ap) + "°)" : "") + " · 바람 " + dirName(r.wd) + " " + fmt(r.w, 1) + " m/s" + (r.g != null ? " (돌풍 " + fmt(r.g, 1) + ")" : "");
+      $("#readout").innerHTML = "<b>" + span + "</b> " + wx(r.wc, r.p, r.h) + " 강수 <b>" + (r.p >= 0.1 ? mm(r.p) : "없음") + "</b>" + (r.pop != null ? " (확률 " + r.pop + "%)" : "") + (v && v[1] >= 2 ? " · 모델 " + v[1] + "개 중 " + v[0] + "개 비" : "") + "<br>" + (S.step > 1 ? hh2(r.h) + "시 " : "") + "기온 " + fmt(r.t, 1) + "°" + (r.ap != null ? " (체감 " + fmt(r.ap) + "°)" : "") + " · 바람 " + dirName(r.wd) + " " + fmt(r.w, 1) + " m/s" + (r.g != null ? " (돌풍 " + fmt(r.g, 1) + ")" : "");
     };
     const at = ev => { const b = svg.getBoundingClientRect(); show(((ev.clientX - b.left) / b.width * W - L - PAD) / (W - L - R - PAD) * 24); };
     $("#hit", box).addEventListener("pointermove", at); $("#hit", box).addEventListener("pointerdown", at);
@@ -400,7 +465,7 @@
   const narrow = () => window.matchMedia("(max-width:559px)").matches;
   function drawTable() {
     const rows = hourRows(), n = narrow();      // phones: gust goes into the wind cell instead of its own column
-    $("#htable").innerHTML = '<table class="htab"><thead><tr><th>시각</th><th>기온</th><th>체감</th><th>강수' + (S.step > 1 ? "<small> 3시간 합</small>" : "") + "</th><th>바람 m/s</th>" + (n ? "" : "<th>돌풍</th>") + "</tr></thead><tbody>" + rows.map(r => '<tr class="' + (r.h > S.tee && r.h <= S.tee + ROUND_H ? "sel" : "") + '"><td>' + (S.step > 1 ? span3(r.h) : hh2(r.h) + "시") + " " + wx(r.wc, r.p) + "</td><td>" + fmt(r.t, 1) + "°</td><td>" + fmt(r.ap) + '°</td><td class="' + (r.p >= 0.1 ? "wet" : "") + '">' + mm(r.p) + "</td><td>" + dirName(r.wd) + " " + fmt(r.w, 1) + (n && r.g != null ? '<small class="gust">돌풍 ' + fmt(r.g, 1) + "</small>" : "") + "</td>" + (n ? "" : "<td>" + fmt(r.g, 1) + "</td>") + "</tr>").join("") + "</tbody></table>";
+    $("#htable").innerHTML = '<table class="htab"><thead><tr><th>시각</th><th>기온</th><th>체감</th><th>강수' + (S.step > 1 ? "<small> 3시간 합</small>" : "") + "</th><th>바람 m/s</th>" + (n ? "" : "<th>돌풍</th>") + "</tr></thead><tbody>" + rows.map(r => '<tr class="' + (r.h > S.tee && r.h <= S.tee + ROUND_H ? "sel" : "") + '"><td>' + (S.step > 1 ? span3(r.h) : hh2(r.h) + "시") + " " + wx(r.wc, r.p, r.h) + "</td><td>" + fmt(r.t, 1) + "°</td><td>" + fmt(r.ap) + '°</td><td class="' + (r.p >= 0.1 ? "wet" : "") + '">' + mm(r.p) + "</td><td>" + dirName(r.wd) + " " + fmt(r.w, 1) + (n && r.g != null ? '<small class="gust">돌풍 ' + fmt(r.g, 1) + "</small>" : "") + "</td>" + (n ? "" : "<td>" + fmt(r.g, 1) + "</td>") + "</tr>").join("") + "</tbody></table>";
   }
 
   // ---------------- map (Leaflet, loaded on demand)
