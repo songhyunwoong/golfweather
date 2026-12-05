@@ -21,6 +21,10 @@
   const fmt = (v, n = 0) => v == null || Number.isNaN(v) ? "—" : v.toFixed(n);
   const mm = v => v == null || Number.isNaN(v) ? "—" : v < 0.1 ? "–" : v.toFixed(1) + "㎜";      // "–" = no rain
   const hh2 = h => String(h).padStart(2, "0");
+  const tl = t => hh2(Math.floor(t)) + ":" + (t % 1 ? "30" : "00");                 // tee label 07:30
+  const tcode = t => hh2(Math.floor(t)) + (t % 1 ? "30" : "");                       // tee in the URL: 07 or 0730
+  const tparse = s => { const m = /^(\d{1,2})(?::?(\d{2}))?$/.exec(s || ""); if (!m) return null; const t = +m[1] + (+(m[2] || 0) >= 30 ? 0.5 : 0); return t >= 5 && t <= 19 ? t : null; };
+  const TEES = []; for (let t = 5; t <= 19; t += 0.5) TEES.push(t);
   const dirName = d => d == null ? "" : ["북", "북동", "동", "남동", "남", "남서", "서", "북서"][Math.round(d / 45) % 8];
   const dow = d => new Date(d + "T12:00:00Z").getUTCDay();
   const dlabel = d => +d.slice(5, 7) + "/" + +d.slice(8, 10) + " (" + DOW[dow(d)] + ")";
@@ -64,15 +68,20 @@
     return { n: t.length, tmin: t.length ? Math.min(...t) : null, tmax: t.length ? Math.max(...t) : null, p: p.length ? p.reduce((a, b) => a + b, 0) : null, w: w.length ? Math.max(...w) : null,
       wc: wcs.length ? (pd >= 1 ? 61 : wcs[wcs.length >> 1]) : null };
   }
+  // Round = tee .. tee + 5 h (tee may be on the half hour). Hourly rain p[i] is the hour ending at time[i];
+  // a half-covered hour counts half.
   function roundStats(fc, m, date, tee) {
-    const i0 = fc.time.indexOf(date + "T" + String(tee).padStart(2, "0") + ":00"); if (i0 < 0) return null;
-    const ix = []; for (let i = i0; i <= i0 + ROUND_H && i < fc.time.length; i++) ix.push(i);
+    const h0 = Math.floor(tee), i0 = fc.time.indexOf(date + "T" + String(h0).padStart(2, "0") + ":00"); if (i0 < 0) return null;
+    const end = tee + ROUND_H, n = Math.ceil(end) - h0;
+    const ix = []; for (let i = i0; i <= i0 + n && i < fc.time.length; i++) ix.push(i);
     const pick = k => ix.map(i => m[k] ? m[k][i] : null).filter(v => v != null);
     const t = pick("t"); if (!t.length) return null;
-    const pix = ix.slice(1), p = pix.map(i => m.p[i]).filter(v => v != null), w = pick("w"), g = pick("g"), ap = pick("ap");
+    const p = [], pw = [];
+    ix.slice(1).forEach(i => { const he = h0 + (i - i0), wt = Math.min(he, end) - Math.max(he - 1, tee); if (wt > 0 && m.p[i] != null) { p.push(m.p[i]); pw.push(m.p[i] * wt); } });
+    const w = pick("w"), g = pick("g"), ap = pick("ap");
     const wds = ix.map(i => [m.wd[i], m.w[i]]).filter(x => x[0] != null && x[1] != null);
     const x = wds.reduce((a, [d, s]) => a + s * Math.sin(d * Math.PI / 180), 0), y = wds.reduce((a, [d, s]) => a + s * Math.cos(d * Math.PI / 180), 0);
-    return { p: p.length ? p.reduce((a, b) => a + b, 0) : null, pmax: p.length ? Math.max(...p) : null, tmin: Math.min(...t), tmax: Math.max(...t), ap: ap.length ? Math.min(...ap) : null,
+    return { p: pw.length ? pw.reduce((a, b) => a + b, 0) : null, pmax: p.length ? Math.max(...p) : null, tmin: Math.min(...t), tmax: Math.max(...t), ap: ap.length ? Math.min(...ap) : null,
       w: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, wmax: w.length ? Math.max(...w) : null, g: g.length ? Math.max(...g) : null,
       wd: wds.length ? (Math.atan2(x, y) * 180 / Math.PI + 360) % 360 : null };
   }
@@ -115,14 +124,44 @@
   const itemHtml = (c, extra) => '<li><a class="item" href="#c/' + encodeURIComponent(c.id) + '"><span><b>' + esc(c.name) + "</b></span><small>" + esc(place(c)) + (extra ? " · " + esc(extra) : "") + "</small></a></li>";
 
   // ---------------- home
+  const mascot = (mood, cls) => "";
+  const REGIONS = ["수도권", "강원", "충청", "영남", "호남", "제주"];
+  // Round verdict for a course, date and tee (the shown model falls back like on the course page).
+  function roundOf(fc, d, t) {
+    const m = fc.models[viewModel(fc, d)], rs = m && roundStats(fc, m, d, t); if (!rs) return null;
+    return { vd: verdict(fc, m, rs, votes(fc, d, t), d, t), rs };
+  }
+  const roundLink = (c, d, t) => "#c/" + encodeURIComponent(c.id) + "/" + d + "/" + tcode(t);
+  const roundCard = (c, key, when) => '<a class="fav" href="#c/' + encodeURIComponent(c.id) + '" data-rc="' + esc(key) + '"><span class="rc-top"><b>' + esc(c.name) + '</b><small class="muted">' + esc(sgg(c.sigungu)) + "</small></span>" + (when ? '<span class="rc-when small">' + when + "</span>" : "") + '<span class="rc-body muted small">불러오는 중…</span></a>';
+  async function fillRound(el, c, d, t) {
+    const body = $(".rc-body", el); if (!body) return;
+    try {
+      const fc = await getFc(c.id), ds = dates(fc);
+      if (!d || !ds.includes(d) || d < todayKST()) d = nextSaturday(ds);
+      const r = roundOf(fc, d, t); el.href = roundLink(c, d, t);
+      const w = $(".rc-when", el); if (w) w.textContent = dlabel(d) + " " + tl(t) + " 티업";
+      if (!r) { body.textContent = "이 날은 예보가 아직 없어요"; return; }
+      el.classList.add("v-" + r.vd.k);
+      body.className = "rc-body";
+      body.innerHTML = '<span class="rc-vd">' + r.vd.icon + " " + esc(r.vd.title) + '</span><span class="num small muted">강수 ' + (r.rs.p >= 0.1 ? r.rs.p.toFixed(1) + "㎜" : "없음") + " · " + fmt(r.rs.tmin) + "~" + fmt(r.rs.tmax) + "°" + (leadDay(d) > 8 ? " · 참고" : "") + "</span>";
+    } catch (e) { body.textContent = "예보를 불러오지 못했어요"; }
+  }
+  const dist = (a, b, c, d) => { const r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return 6371 * Math.hypot(x, y); };
   function renderHome() {
     document.title = "골프날씨";
-    const favs = store.get("favs", []).map(id => S.byId.get(id)).filter(Boolean), rec = store.get("recent", []).map(id => S.byId.get(id)).filter(Boolean).filter(c => !favs.includes(c)).slice(0, 5);
+    const favs = store.get("favs", []).map(id => S.byId.get(id)).filter(Boolean), last = store.get("last", {});
+    const rounds = store.get("rounds", []).filter(r => r.d >= todayKST() && S.byId.get(r.id)).sort((a, b) => a.d.localeCompare(b.d) || a.t - b.t);
+    store.set("rounds", rounds);
+    const rec = store.get("recent", []).map(id => S.byId.get(id)).filter(Boolean).filter(c => !favs.includes(c)).slice(0, 5);
     app.innerHTML = '<input class="search" id="q" type="search" placeholder="골프장 이름 또는 초성, 예: ㅂㅇㅋㄹㅋ" autocomplete="off" aria-label="골프장 검색">' +
-      '<ul class="list" id="results"></ul><div id="home-rest">' +
-      (favs.length ? '<section class="card"><h2>즐겨찾기</h2><div class="fav-grid" id="favs">' + favs.map(c => '<a class="fav" href="#c/' + encodeURIComponent(c.id) + '" data-fav="' + esc(c.id) + '"><b>' + esc(c.name) + '</b><small class="muted">' + esc(sgg(c.sigungu)) + '</small><div class="days"><div class="muted small">불러오는 중…</div></div></a>').join("") + "</div></section>" : "") +
+      '<ul class="list" id="results"></ul><div id="home-rest" class="stack">' +
+      (rounds.length ? '<section class="card"><h2>📌 내 라운드</h2><div class="fav-grid">' + rounds.map((r, i) => roundCard(S.byId.get(r.id), "r" + i, dlabel(r.d) + " " + tl(r.t) + " 티업")).join("") + "</div></section>" : "") +
+      (favs.length ? '<section class="card"><h2>⭐ 즐겨찾기</h2><div class="fav-grid">' + favs.map((c, i) => roundCard(c, "f" + i, " ")).join("") + "</div></section>" : "") +
+      '<section class="card"><h2>골프장 둘러보기</h2><div class="row"><button class="act near" id="near">📍 내 주변 골프장</button></div><ul class="list" id="near-list" hidden></ul>' +
+      '<div class="chips wrap" role="group" aria-label="지역">' + REGIONS.map(r => '<button class="chip" data-region="' + r + '" aria-pressed="false">' + r + "</button>").join("") + '</div><ul class="list" id="reg-list" hidden></ul></section>' +
+      '<section class="card" id="wkend"><h2>☂️ 이번 주말 비 소식</h2><div class="small muted" id="wk-body">불러오는 중…</div></section>' +
       (rec.length ? '<section class="card"><h2>최근 본 골프장</h2><ul class="list">' + rec.map(c => itemHtml(c)).join("") + "</ul></section>" : "") +
-      (!favs.length && !rec.length ? '<section class="card"><h2>이렇게 써 보세요</h2><div class="prose small"><ul><li>검색창에 골프장 이름이나 초성을 넣으세요. <b>ㅂㅇㅋㄹㅋ</b>처럼 초성만 넣어도 됩니다.</li><li>골프장을 고르면 15일 예보를 모델별로 볼 수 있습니다.</li><li>별표를 누르면 이 화면에 즐겨찾기로 나옵니다.</li><li>자세한 사용법과 휴대폰에 앱처럼 설치하는 방법은 <a href="#info">안내</a>에 있습니다.</li></ul></div></section>' : "") + "</div>";
+      (!favs.length && !rounds.length ? '<section class="card hello">' + mascot("sunny", "hello-ball") + '<div><h2>이렇게 써 보세요</h2><ul class="small"><li>골프장 이름이나 초성(<b>ㅂㅇㅋㄹㅋ</b>)으로 찾으세요.</li><li>날짜와 티업을 고르면 “비 와요?”에 한 줄로 답해 드려요.</li><li>☆ 즐겨찾기와 📌 내 라운드는 이 화면에 모여요.</li><li>앱처럼 설치하는 방법은 <a href="#info">안내</a>에 있어요.</li></ul></div></section>' : "") + "</div>";
     const q = $("#q"), res = $("#results");
     let all = false;
     const show = () => {
@@ -131,26 +170,68 @@
     };
     q.addEventListener("input", () => { all = false; show(); });
     res.addEventListener("click", ev => { if (ev.target.closest("#q-all")) { all = true; show(); } });
-    favs.forEach(async c => {
-      const box = $('[data-fav="' + CSS.escape(c.id) + '"] .days'); if (!box) return;
-      try {
-        const fc = await getFc(c.id), ds = dates(fc);
-        const pick = ds.filter(d => dow(d) === 6 || dow(d) === 0).slice(0, 2);
-        box.innerHTML = pick.map(d => { const s = dayStats(fc, fc.models[viewModel(fc, d)], d); return "<div><span>" + dlabel(d) + " " + wx(s.wc, null) + '</span><span class="num">' + fmt(s.tmin) + "° / " + fmt(s.tmax) + "° · " + (s.p == null ? "—" : s.p.toFixed(1) + " mm") + "</span></div>"; }).join("") || '<div class="muted small">주말 예보 없음</div>';
-      } catch (e) { box.innerHTML = '<div class="muted small">예보를 불러오지 못했습니다</div>'; }
+    rounds.forEach((r, i) => fillRound($('[data-rc="r' + i + '"]'), S.byId.get(r.id), r.d, r.t));
+    favs.forEach((c, i) => { const l = last[c.id] || {}; fillRound($('[data-rc="f' + i + '"]'), c, l.d, l.t != null ? l.t : S.tee); });
+    // near me
+    $("#near").addEventListener("click", () => {
+      const ul = $("#near-list"); ul.hidden = false; ul.innerHTML = '<li class="muted small">위치를 찾는 중…</li>';
+      if (!navigator.geolocation) { ul.innerHTML = '<li class="muted small">이 브라우저는 위치를 쓸 수 없어요.</li>'; return; }
+      navigator.geolocation.getCurrentPosition(pos => {
+        const { latitude: la, longitude: lo } = pos.coords;
+        const near = S.courses.map(c => [dist(la, lo, c.lat, c.lon), c]).sort((a, b) => a[0] - b[0]).slice(0, 5);
+        ul.innerHTML = near.map(([d, c]) => itemHtml(c, (d < 10 ? d.toFixed(1) : Math.round(d)) + "km")).join("");
+      }, () => { ul.innerHTML = '<li class="muted small">위치를 쓸 수 없어요. 브라우저 설정에서 위치 권한을 확인해 주세요.</li>'; }, { timeout: 10000, maximumAge: 600000 });
     });
+    // region chips
+    let regAll = false;
+    app.querySelectorAll("[data-region]").forEach(b => b.addEventListener("click", () => {
+      const on = b.getAttribute("aria-pressed") !== "true"; regAll = false;
+      app.querySelectorAll("[data-region]").forEach(x => x.setAttribute("aria-pressed", x === b && on));
+      const ul = $("#reg-list"); ul.hidden = !on; if (!on) return;
+      const list = () => { const cs = S.courses.filter(c => regionOf(c) === b.dataset.region).sort((a, c) => a.name.localeCompare(c.name, "ko"));
+        ul.innerHTML = '<li class="small muted">' + b.dataset.region + " 골프장 " + cs.length + "곳</li>" + cs.slice(0, regAll ? 999 : 12).map(c => itemHtml(c)).join("") + (!regAll && cs.length > 12 ? '<li><button class="item more-btn" id="reg-all">' + cs.length + "곳 모두 보기 ›</button></li>" : ""); };
+      list(); ul.onclick = ev => { if (ev.target.closest("#reg-all")) { regAll = true; list(); } };
+    }));
+    weekendSummary($("#wk-body"));
+  }
+  // Weekend rain by region from the map grid (one PNG): a region "has rain" in a half-day when 40% of its courses get 1 ㎜+.
+  async function weekendSummary(box) {
+    try {
+      let key = "ifs"; try { const ix = await (await fetch("data/map/index.json")).json(); if (ix.models && ix.models.length && !ix.models.includes(key)) key = ix.models[0]; } catch (e) { /* keep ifs */ }
+      const meta = await fetch("data/map/" + key + ".json").then(r => { if (!r.ok) throw new Error("map"); return r.json(); });
+      const p = await decodePng("data/map/" + meta.vars.p.file + "?" + encodeURIComponent(meta.init), meta, meta.vars.p);
+      if (!box.isConnected) return;
+      const times = meta.times.map(x => Date.parse(x + ":00+09:00")), T = (d, h) => Date.parse(d + "T" + hh2(h) + ":00:00+09:00");
+      const days = []; for (let k = 0; k < 8 && days.length < 2; k++) { const d = new Date(Date.parse(todayKST() + "T12:00:00Z") + k * 864e5).toISOString().slice(0, 10); if (dow(d) === 6 || (dow(d) === 0 && days.length)) days.push(d); else if (dow(d) === 0 && !k) { days.push(d); break; } }
+      const groups = REGIONS.map(r => S.courses.filter(c => regionOf(c) === r));
+      const win = (d, a, b) => { const out = []; for (let i = 0; i <= meta.last_valid; i++) if (times[i] > T(d, a) && times[i] <= T(d, b)) out.push(i); return out; };
+      const share = (cs, ix) => cs.filter(c => ix.reduce((a, i) => a + (sample(p, meta, i, c.lat, c.lon) || 0), 0) >= 1).length / Math.max(1, cs.length);
+      box.innerHTML = days.map(d => {
+        const head = '<b class="wk-d">' + dlabel(d) + "</b> ";
+        if (times[meta.last_valid] < T(d, 18)) return "<p>" + head + '<span class="muted">아직 지도 예보 전이에요</span></p>';
+        const am = win(d, 6, 12), pm = win(d, 12, 18);
+        const wet = REGIONS.map((r, k) => { const a = share(groups[k], am) >= 0.4, b = share(groups[k], pm) >= 0.4; return a && b ? r + " 종일" : a ? r + " 오전" : b ? r + " 오후" : ""; }).filter(Boolean);
+        return "<p>" + head + (wet.length ? "☔ " + wet.join(" · ") + " 비" : "☀️ 비 소식 없어요") + "</p>";
+      }).join("") + '<p class="muted">골프장이 많은 낮 시간(06~18시) 기준 · 지도 예보</p>';
+      box.className = "wk small";
+    } catch (e) { const c = $("#wkend"); if (c) c.hidden = true; }
   }
 
   // ---------------- detail
-  async function renderCourse(id) {
-    const c = S.byId.get(id);
+  async function renderCourse(arg) {
+    const [id, hd, ht] = arg.split("/"), c = S.byId.get(id);
     if (!c) { app.innerHTML = '<p>골프장을 찾지 못했습니다. <a href="#/">처음으로</a></p>'; return; }
     S.cur = c; document.title = c.name + " · 골프날씨";
     app.innerHTML = '<p class="muted">예보를 불러오는 중…</p>';
     try { S.fc = await getFc(id); } catch (e) { app.innerHTML = '<p>이 골프장의 예보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요. <a href="#/">처음으로</a></p>'; return; }
     const rec = store.get("recent", []).filter(x => x !== id); rec.unshift(id); store.set("recent", rec.slice(0, 8));
     if (!S.fc.models[S.model]) S.model = "blend";
-    const ds = dates(S.fc); S.date = nextSaturday(ds); S.hour = null;
+    const ds = dates(S.fc), last = (store.get("last", {}))[id] || {};
+    // date and tee: from the link, else the last ones used for this course, else next Saturday
+    const pd = /^\d{4}-\d{2}-\d{2}$/.test(hd || "") ? hd : last.d;
+    S.date = pd && ds.includes(pd) && pd >= todayKST() ? pd : nextSaturday(ds); S.hour = null;
+    const pt = tparse(ht); if (pt != null) S.tee = pt; else if (last.t != null && pd === last.d) S.tee = last.t;
+    if (!TEES.includes(S.tee)) S.tee = 7;
     drawCourse();
   }
   const REGION = [["서울", "수도권"], ["인천", "수도권"], ["경기", "수도권"], ["강원", "강원"], ["대전", "충청"], ["세종", "충청"], ["충청", "충청"], ["부산", "영남"], ["대구", "영남"], ["울산", "영남"], ["경상", "영남"], ["전남", "호남"], ["전북", "호남"], ["광주", "호남"], ["제주", "제주"]];
@@ -182,7 +263,7 @@
   // Big one-line answer to "will it rain on my round?" — round total (shown model) plus how many models say rain.
   function verdict(fc, m, rs, v, date, tee) {
     const p = rs.p || 0, n = v[1], wet = v[0], few = n < 2;
-    const i0 = fc.time.indexOf(date + "T" + hh2(tee) + ":00"), snow = i0 >= 0 && m.wc && m.wc.slice(i0, i0 + ROUND_H + 1).some(c => c >= 71 && c < 78);
+    const i0 = fc.time.indexOf(date + "T" + hh2(Math.floor(tee)) + ":00"), snow = i0 >= 0 && m.wc && m.wc.slice(i0, i0 + ROUND_H + 1).some(c => c >= 71 && c < 78);
     const windy = (rs.wmax != null && rs.wmax >= 7) || (rs.g != null && rs.g >= 12);
     let k, icon, title, tip;
     if (snow && p >= 0.5) { k = "wet"; icon = "❄️"; title = "눈 소식이 있어요"; tip = "길이 미끄러울 수 있어요. 골프장에 운영 여부를 물어보세요"; }
@@ -201,7 +282,6 @@
     if (!ds.includes(S.date)) S.date = ds[0];
     const vk = S.view = viewModel(fc, S.date), m = fc.models[vk];
     const favs = store.get("favs", []), isFav = favs.includes(c.id);
-    const tees = []; for (let h = 5; h <= 15; h++) tees.push(h);
     const rs = roundStats(fc, m, S.date, S.tee), v = votes(fc, S.date, S.tee), init = S.meta.models[vk] && S.meta.models[vk].init;
     const st = dayStats(fc, m, S.date), noData = st.n < 6, far = leadDay(S.date) > 8;
     const native = nativeStep(vk, S.date);
@@ -212,11 +292,11 @@
       return '<button class="day' + (fr ? " far" : "") + '" data-date="' + d + '" aria-pressed="' + (d === S.date) + '"><span class="dow ' + (w === 6 ? "sat" : w === 0 ? "sun" : "") + '">' + DOW[w] + (fr ? '<i class="ref">참고</i>' : "") + '</span><span class="muted small">' + +d.slice(5, 7) + "/" + +d.slice(8, 10) + "</span>" + (s.n >= 6 ? wx(s.wc, null) + '<span class="num">' + fmt(s.tmax) + "° <span class=\"muted\">" + fmt(s.tmin) + '°</span></span><span class="pr' + (s.p >= 1 ? "" : " dry") + '">' + mm(s.p) + "</span>" : '<span class="muted small">예보<br>없음</span>') + "</button>"; }).join("") + "</div>";
     // 3. tee time and verdict
     const vd = rs ? verdict(fc, m, rs, v, S.date, S.tee) : null;
-    h += '<section class="card round' + (vd ? " v-" + vd.k : "") + '"><div class="row between"><h2>' + dlabel(S.date) + ' 라운드</h2><label class="tee">티업 <select class="plain" id="tee">' + tees.map(t => '<option value="' + t + '"' + (t === S.tee ? " selected" : "") + ">" + hh2(t) + ":00</option>").join("") + "</select></label></div>";
+    h += '<section class="card round' + (vd ? " v-" + vd.k : "") + '"><div class="row between"><h2>' + dlabel(S.date) + ' 라운드</h2><label class="tee">티업 <select class="plain" id="tee">' + TEES.map(t => '<option value="' + t + '"' + (t === S.tee ? " selected" : "") + ">" + tl(t) + "</option>").join("") + "</select></label></div>";
     if (!rs) h += '<p class="muted">' + (noData ? "이 날짜의 예보가 없습니다." : "이 시각의 예보가 없습니다.") + "</p>";
     else {
       h += '<div class="vd" role="status"><span class="vd-ic" aria-hidden="true">' + vd.icon + '</span><div><b class="vd-t">' + esc(vd.title) + '</b><span class="vd-tip">' + esc(vd.tip) + "</span></div></div>";
-      h += '<p class="vd-sub small">' + hh2(S.tee) + "~" + hh2(S.tee + ROUND_H) + "시 강수 합계 <b>" + (rs.p != null && rs.p >= 0.1 ? rs.p.toFixed(1) + "㎜" : "비 없음") + "</b>" + (v[1] >= 2 ? " · " + v[1] + "개 모델 중 <b>" + v[0] + "개</b>가 비" : "") + (far ? " · 8일 뒤라 참고만 하세요" : "") + "</p>";
+      h += '<p class="vd-sub small">' + tl(S.tee) + "~" + tl((S.tee + ROUND_H) % 24) + " 강수 합계 <b>" + (rs.p != null && rs.p >= 0.1 ? rs.p.toFixed(1) + "㎜" : "비 없음") + "</b>" + (v[1] >= 2 ? " · " + v[1] + "개 모델 중 <b>" + v[0] + "개</b>가 비" : "") + (far ? " · 8일 뒤라 참고만 하세요" : "") + "</p>";
       if (vk !== S.model) h += '<p class="note">' + esc(short(S.model)) + " 예보는 " + (lastDay(fc, S.model) ? lastDay(fc, S.model) + "일까지라 " : "이 날짜가 없어 ") + esc(short(vk)) + " 예보로 보여 드려요.</p>";
       const wet = rs.p != null && rs.p >= WET_MM;
       h += '<div class="summary"><div class="stat' + (wet ? " rainy" : "") + '"><span>강수 (' + ROUND_H + "시간 합)</span><b>" + mm(rs.p) + "</b><span>" + (rs.pmax >= 0.1 ? "시간당 최대 " + mm(rs.pmax) : "비 없음") + '</span></div><div class="stat"><span>기온</span><b>' + fmt(rs.tmin) + "~" + fmt(rs.tmax) + '°</b><span>체감 최저 ' + fmt(rs.ap) + '°</span></div><div class="stat"><span>바람</span><b>' + fmt(rs.w, 1) + ' m/s</b><span>' + dirName(rs.wd) + "풍 · 최대 " + fmt(rs.wmax, 1) + '</span></div><div class="stat"><span>돌풍</span><b>' + (rs.g == null ? "—" : fmt(rs.g, 1) + " m/s") + "</b><span>" + (rs.g == null ? "이 모델은 자료 없음" : "순간 최대") + "</span></div></div>";
@@ -226,6 +306,9 @@
         "<li>모델끼리 기온 차 " + tr.spread.toFixed(1) + "°</li>" +
         (r ? '<li>이 예보의 과거 성적 <span class="stars" aria-label="별 ' + r.stars + '개">' + "★".repeat(r.stars) + "☆".repeat(5 - r.stars) + "</span> " + r.score + "점 (" + leadName(tr.lead) + " 예보 · " + esc(tr.rel.region) + ")</li>" : "") +
         (tr.lead > 8 ? "<li>8일 뒤 예보는 비 오는 날과 시각이 거의 맞지 않아요.</li>" : tr.lead > 5 ? "<li>6일 뒤부터는 예보가 자주 바뀌어요.</li>" : "") + "</ul></details>";
+      const saved = store.get("rounds", []).some(r => r.id === c.id && r.d === S.date && r.t === S.tee);
+      h += '<div class="acts"><button class="act" id="save-round" aria-pressed="' + saved + '">' + (saved ? "📌 내 라운드에 저장됨" : "📌 내 라운드 저장") + '</button><button class="act" id="share">🔗 공유</button></div>';
+      S.shareText = c.name + " " + dlabel(S.date) + " " + tl(S.tee) + " 티업 — " + vd.icon + " " + vd.title;
     }
     h += "</section>";
     // 4. hourly
@@ -238,8 +321,11 @@
       '<p class="small muted">' + esc(FULL[vk]) + (init ? " · " + esc(initLabel(init)) + " 실행" : "") + "</p>" + relBadge(vk, S.date) +
       '<h3 class="small">' + dlabel(S.date) + ' 모델 비교</h3><div class="scroll">' + compareTable() + '</div><p class="small muted">라운드 강수는 티업 뒤 ' + ROUND_H + "시간 합계예요. 모델 이름을 누르면 그 모델로 바뀌어요. 잘 모르겠으면 <b>추천</b>을 보세요.</p></details>";
     // location
-    h += '<section class="card"><h2>위치</h2><div id="map" aria-label="골프장 위치 지도"></div><p class="small muted">' + esc(c.addr || place(c)) + (c.tel ? " · " + esc(c.tel) : "") + '</p><div class="links"><a target="_blank" rel="noopener" href="https://map.naver.com/p/search/' + encodeURIComponent(c.name) + '">네이버 지도</a><a target="_blank" rel="noopener" href="https://map.kakao.com/link/to/' + encodeURIComponent(c.name.replace(/,/g, " ")) + "," + c.lat + "," + c.lon + '">카카오맵 길찾기</a><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + c.lat + "," + c.lon + '">구글 지도</a><a href="#map/' + encodeURIComponent(c.id) + '">날씨 지도에서 보기</a></div></section>';
+    h += '<section class="card"><h2>위치</h2><div id="map" aria-label="골프장 위치 지도"></div><p class="small muted">' + esc(c.addr || place(c)) + (c.tel ? " · " + esc(c.tel) : "") + '</p><div class="links"><a target="_blank" rel="noopener" href="https://map.naver.com/p/search/' + encodeURIComponent(c.name) + '">네이버 지도</a><a target="_blank" rel="noopener" href="https://map.kakao.com/link/to/' + encodeURIComponent(c.name.replace(/,/g, " ")) + "," + c.lat + "," + c.lon + '">카카오맵 길찾기</a><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + c.lat + "," + c.lon + '">구글 지도</a><a href="#map/' + encodeURIComponent(c.id) + "/" + S.date + "/" + tcode(S.tee) + '">날씨 지도에서 보기</a></div></section>';
     app.innerHTML = h;
+    const hash = "#c/" + encodeURIComponent(c.id) + "/" + S.date + "/" + tcode(S.tee);
+    if (location.hash !== hash) history.replaceState(null, "", hash);       // shareable link, no re-render
+    const last = store.get("last", {}); last[c.id] = { d: S.date, t: S.tee }; store.set("last", last);
     const md = $("#mdl"); if (md) md.addEventListener("toggle", () => { S.mdlOpen = md.open; fadeHints(); });
     if (!noData) { drawChart(); drawTable(); }
     fadeHints();
@@ -286,11 +372,11 @@
     const step = (tmax - tmin) > 12 ? 5 : (tmax - tmin) > 5 ? 2 : 1;
     for (let v = Math.ceil(tmin / step) * step; v <= tmax; v += step) s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + y1(v) + '" y2="' + y1(v) + '"/><text class="ax" x="' + (L - 5) + '" y="' + (y1(v) + 4) + '" text-anchor="end">' + v + "°</text>";
     s += '<line class="gridl" x1="' + L + '" x2="' + (W - R) + '" y1="' + P0 + '" y2="' + P0 + '"/><text class="ax" x="' + (L - 5) + '" y="' + (P0 + 4) + '" text-anchor="end">0</text><text class="ax" x="' + (L - 5) + '" y="' + (y2(pmax) + 4) + '" text-anchor="end">' + Math.round(pmax) + "</text>";
-    s += '<text class="ax" x="' + L + '" y="' + (T1 - 12) + '">기온 °C</text><text class="ax" x="' + L + '" y="' + (P0 - H2 - 8) + '">강수 ㎜ (' + (S.step > 1 ? "3시간 합" : "1시간") + ')</text><text class="ax" x="' + L + '" y="' + (W0 - 2) + '">바람 m/s</text>';
+    s += '<text class="ax" x="' + L + '" y="' + (T1 - 12) + '">기온 °C</text><text class="ax" x="' + L + '" y="' + (P0 - H2 - 20) + '">강수 ㎜ (' + (S.step > 1 ? "3시간 합" : "1시간") + ')</text><text class="ax" x="' + L + '" y="' + (W0 - 2) + '">바람 m/s</text>';
     // rain labels: every bar in the 3-hour view; in the 1-hour view only the biggest bars, at least 3 hours apart
     const lab = new Set(), minGap = Math.max(S.step, Math.ceil(34 / (bw / S.step)));
-    rows.filter(r => r.p >= 0.3).sort((a, b) => b.p - a.p).forEach(r => { if (S.step === 1 && lab.size >= 3) return; if ([...lab].every(o => Math.abs(o.h - r.h) >= minGap)) lab.add(r); });
-    rows.forEach(r => { if (r.p > 0.04) { const bx = x(r.h) - bw + 1, by = y2(Math.min(r.p, pmax)); s += '<rect class="pbar" x="' + bx + '" y="' + by + '" width="' + Math.max(1, bw - 2) + '" height="' + (P0 - by) + '" rx="2"/>' + (lab.has(r) ? '<text class="plab" x="' + (bx + (bw - 2) / 2) + '" y="' + (by - 4) + '" text-anchor="middle">' + r.p.toFixed(1) + "</text>" : ""); } });
+    rows.filter(r => r.p >= 0.3 && r.h >= S.step).sort((a, b) => b.p - a.p).forEach(r => { if (S.step === 1 && lab.size >= 3) return; if ([...lab].every(o => Math.abs(o.h - r.h) >= minGap)) lab.add(r); });
+    rows.forEach(r => { if (r.p > 0.04 && r.h >= S.step) { const bx = x(r.h) - bw + 1, by = y2(Math.min(r.p, pmax)); s += '<rect class="pbar" x="' + bx + '" y="' + by + '" width="' + Math.max(1, bw - 2) + '" height="' + (P0 - by) + '" rx="2"/>' + (lab.has(r) ? '<text class="plab" x="' + (bx + (bw - 2) / 2) + '" y="' + (by - 4) + '" text-anchor="middle">' + r.p.toFixed(1) + "</text>" : ""); } });
     s += '<path class="tline" d="' + rows.map((r, k) => (k ? "L" : "M") + x(r.h).toFixed(1) + " " + y1(r.t).toFixed(1)).join(" ") + '"/>';
     rows.forEach(r => { if (r.h % 3 === 0) s += '<circle class="tdot" cx="' + x(r.h) + '" cy="' + y1(r.t) + '" r="3"/><text class="lab" x="' + x(r.h) + '" y="' + (y1(r.t) - 8) + '" text-anchor="middle">' + Math.round(r.t) + "</text>"; });
     rows.forEach(r => { if (r.h % 3 || r.w == null) return; const cx = x(r.h), cy = W0 + 11, a = (r.wd + 180) % 360;
@@ -351,11 +437,11 @@
 
 
   // ---------------- weather map
-  const MAPMODELS = [["icon", "ICON"], ["ifs", "ECMWF"], ["gfs", "GFS"]];
+  const MAPMODELS = [["ifs", "유럽 ECMWF"], ["icon", "독일 ICON"], ["gfs", "미국 GFS"]];
   const LAYERS = {
-    p: { label: "강수", unit: "mm/3시간", stepped: true, stops: [[0.1, "#b9dcff"], [0.5, "#7fbcf5"], [1, "#4a97e8"], [2, "#2a78d6"], [5, "#1f55b5"], [10, "#5b3fb5"], [20, "#8e2fa8"], [40, "#c0267e"]] },
-    t: { label: "기온", unit: "°C", stops: [[-15, "#2b3f9e"], [-5, "#4f8fd6"], [0, "#9fd0ea"], [5, "#d9eef0"], [10, "#f3f1d5"], [15, "#f6d98a"], [20, "#f1a652"], [25, "#e36a35"], [30, "#c6352b"], [35, "#8f1a2b"]] },
-    w: { label: "바람", unit: "m/s", stepped: true, stops: [[2, "#d9f0e3"], [4, "#a3dcb8"], [6, "#f2e37c"], [8, "#f5b54d"], [10, "#ee7f3d"], [14, "#d8473c"], [18, "#a3257c"], [24, "#5c1b8c"]] }
+    p: { label: "강수", icon: "☔", unit: "㎜/3시간", stepped: true, stops: [[0.1, "#9ccfff"], [0.5, "#7fbcf5"], [1, "#4a97e8"], [2, "#2a78d6"], [5, "#1f55b5"], [10, "#5b3fb5"], [20, "#8e2fa8"], [40, "#c0267e"]] },
+    t: { label: "기온", icon: "🌡️", unit: "°C", stops: [[-15, "#2b3f9e"], [-5, "#4f8fd6"], [0, "#9fd0ea"], [5, "#d9eef0"], [10, "#f3f1d5"], [15, "#f6d98a"], [20, "#f1a652"], [25, "#e36a35"], [30, "#c6352b"], [35, "#8f1a2b"]] },
+    w: { label: "바람", icon: "💨", unit: "m/s", stepped: true, stops: [[2, "#d9f0e3"], [4, "#a3dcb8"], [6, "#f2e37c"], [8, "#f5b54d"], [10, "#ee7f3d"], [14, "#d8473c"], [18, "#a3257c"], [24, "#5c1b8c"]] }
   };
   const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
   Object.values(LAYERS).forEach(l => l.rgb = l.stops.map(([v, c]) => [v, hex(c)]));
@@ -419,26 +505,50 @@
     const url = c.toDataURL();
     if (M.overlay) M.overlay.setUrl(url); else M.overlay = window.L.imageOverlay(url, [[m.south, m.west], [m.north, m.east]], { opacity: 0.72, interactive: false }).addTo(M.map);
   }
-  function mapTimeLabel() { const t = M.meta.times[M.ti]; return dlabel(t.slice(0, 10)) + " " + t.slice(11, 13) + "시"; }
+  const frameMs = f => Date.parse(M.meta.times[f.i] + ":00+09:00");
+  function frameAt(ms) { const k = M.frames.findIndex(f => frameMs(f) >= ms); return k < 0 ? M.frames.length - 1 : k; }
+  const dayWord = d => { const k = Math.round((Date.parse(d + "T00:00:00Z") - Date.parse(todayKST() + "T00:00:00Z")) / 864e5); return k === 0 ? "오늘" : k === 1 ? "내일" : k === 2 ? "모레" : dlabel(d); };
+  function mapTimeLabel() { const t = M.meta.times[M.ti]; return dayWord(t.slice(0, 10)) + " " + +t.slice(11, 13) + "시"; }
+  function relLabel() {
+    const f = M.frames[M.fi]; if (!f) return "";
+    if (M.fi === frameAt(Date.now())) return "지금";
+    const dh = Math.round((frameMs(f) - Date.now()) / 3600e3);
+    return dh > 0 ? "+" + dh + "시간" : "지난 시각";
+  }
+  function drawTicks() {
+    const box = $("#mt-ticks"); if (!box || !M.frames.length) return;
+    const n = Math.max(1, M.frames.length - 1); let h = "", lastPos = -99, prev = "";
+    M.frames.forEach((f, k) => { const d = M.meta.times[f.i].slice(0, 10); if (d === prev) return; prev = d; const pos = k / n * 100;
+      if (pos > 96) return; if (pos - lastPos < 11) h = h.slice(0, h.lastIndexOf('<span class="tick"')); lastPos = pos;      // too close: the later day wins
+      const w = dayWord(d), lab = w.length > 2 ? DOW[dow(d)] + " " + +d.slice(8, 10) : w;
+      h += '<span class="tick" style="left:' + pos.toFixed(2) + '%">' + lab + "</span>"; });
+    box.innerHTML = h;
+  }
+  // Course dots: rain at this frame turns them blue, dry ones are sunny yellow; favourites are bigger with a name label.
+  function colorDots() {
+    if (!M.dots || !M.meta) return;
+    M.dots.forEach(([k, mk]) => { const p = fieldAt("p", k.lat, k.lon), wet = p >= 0.5; if (mk._wet === wet) return; mk._wet = wet; mk.setStyle({ fillColor: wet ? "#2a78d6" : "#ffd23f" }); });
+  }
   function drawMapUi() {
     if (!M.alive || !M.meta) return;
     drawField();
-    const f = M.frames[M.fi] || { span: 3 };
-    $("#mt-label").textContent = mapTimeLabel() + (M.layer === "p" ? " · 직전 " + f.span + "시간 합계" : "");
+    const f = M.frames[M.fi] || { span: 3 }, l = LAYERS[M.layer], rel = relLabel();
+    $("#mt-label").innerHTML = esc(mapTimeLabel()) + (rel ? ' <span class="rel">' + rel + "</span>" : "");
     $("#mt").max = M.frames.length - 1; $("#mt").value = M.fi;
     $("#m-stepnote").hidden = !(M.step === 1 && f.span > 1);
     document.querySelectorAll("[data-mstep]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.mstep === M.step));
-    $("#m-run").textContent = M.meta.label + " · " + initLabel(M.meta.init) + " 실행";
-    const l = LAYERS[M.layer];
-    $("#m-legend").innerHTML = '<span class="small muted">' + l.label + " " + (M.layer === "p" ? "mm/" + f.span + "시간" : l.unit) + "</span>" + l.stops.map(([v, c]) => '<span class="lg"><i style="background:' + c + '"></i>' + v + "</span>").join("");
+    $("#m-run").textContent = (MAPMODELS.find(m => m[0] === M.model) || [, M.meta.label])[1] + " 모델 · " + initLabel(M.meta.init) + " 실행";
+    const mb = $("#m-badge"); if (mb) mb.innerHTML = "<b>" + l.icon + " " + l.label + "</b> · " + esc(mapTimeLabel()) + (M.layer === "p" ? " <span>(" + f.span + "시간 합)</span>" : "");
+    const txt = c => { const [r, g, b] = hex(c); return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#14201a" : "#fff"; };
+    $("#m-legend").innerHTML = '<span class="lg-t">' + l.label + " " + (M.layer === "p" ? "㎜/" + f.span + "시간" : l.unit) + '</span><span class="lg-bar">' + l.stops.map(([v, c]) => '<i style="background:' + c + ";color:" + txt(c) + '">' + v + "</i>").join("") + "</span>";
     document.querySelectorAll("[data-mlayer]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mlayer === M.layer));
     document.querySelectorAll("[data-mmodel]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mmodel === M.model));
     if (M.probe) probe(M.probe);
-    drawWind();
+    colorDots(); drawWind();
   }
   function probe(ll) {
     M.probe = ll; const t = fieldAt("t", ll.lat, ll.lng), p = fieldAt("p", ll.lat, ll.lng), u = sample(M.data.u, M.meta, M.ti, ll.lat, ll.lng), v = sample(M.data.v, M.meta, M.ti, ll.lat, ll.lng);
-    $("#m-probe").innerHTML = Number.isNaN(t) ? "지도 범위 밖입니다." : "<b>" + mapTimeLabel() + "</b> 고른 지점 · 기온 " + fmt(t, 1) + "° · 강수 " + fmt(p, 1) + " mm/" + (M.frames[M.fi] ? M.frames[M.fi].span : 3) + "시간 · 바람 " + dirName((Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360) + " " + fmt(Math.hypot(u, v), 1) + " m/s";
+    $("#m-probe").innerHTML = Number.isNaN(t) ? "지도 범위 밖입니다." : "<b>" + esc(mapTimeLabel()) + "</b> 고른 곳 · 기온 " + fmt(t, 1) + "° · 강수 " + (p >= 0.1 ? p.toFixed(1) + "㎜" : "없음") + " (" + (M.frames[M.fi] ? M.frames[M.fi].span : 3) + "시간 합) · 바람 " + dirName((Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360) + " " + fmt(Math.hypot(u, v), 1) + " m/s";
     if (!M.pin) M.pin = window.L.circleMarker(ll, { radius: 6, color: "#14201a", weight: 2, fillColor: "#fff", fillOpacity: 1, interactive: false }).addTo(M.map); else M.pin.setLatLng(ll);
   }
   function drawWind() {              // wind layer: arrows on a screen grid, length and number show the speed
@@ -448,7 +558,7 @@
     x.setTransform(dpr, 0, 0, dpr, 0, 0); x.lineCap = "round"; x.lineJoin = "round"; x.font = "600 11px system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle";
     const gap = 52, W = cv.clientWidth, H = cv.clientHeight, cb = map.getContainer().getBoundingClientRect();
     // keep the zoom buttons, attribution and badge readable: no labels in (or next to) them
-    const avoid = [...map.getContainer().querySelectorAll(".leaflet-control, .mapbadge")].map(el => { const r = el.getBoundingClientRect(); return [r.left - cb.left - 30, r.top - cb.top - 26, r.right - cb.left + 32, r.bottom - cb.top + 30]; }).filter(r => r[2] > r[0] + 44);
+    const avoid = [...(map.getContainer().closest(".mapbox") || map.getContainer()).querySelectorAll(".leaflet-control, .mapbadge")].map(el => { const r = el.getBoundingClientRect(); return [r.left - cb.left - 30, r.top - cb.top - 26, r.right - cb.left + 32, r.bottom - cb.top + 30]; }).filter(r => r[2] > r[0] + 44);
     const clear = (px, py) => !avoid.some(r => px > r[0] && px < r[2] && py > r[1] && py < r[3]);
     if (M.layer === "t") {           // temperature layer: semi-transparent degree labels on the same screen grid
       x.font = "600 13px system-ui, sans-serif";
@@ -479,18 +589,33 @@
   }
   async function setMapModel(key) {
     const st = $("#m-status"); st.hidden = false; st.textContent = "지도 자료를 불러오는 중…";
-    try { const r = await loadMapModel(key); if (!M.alive) return; M.model = key; store.set("mapModel", key); M.meta = r.meta; M.data = r.data; if (!r.meta.step_h) r.meta.step_h = r.meta.times.map(() => 3); buildFrames(); st.hidden = true; drawMapUi(); }
-    catch (e) { st.textContent = "이 모델의 지도 자료를 불러오지 못했습니다."; }
+    const keep = M.meta && M.frames[M.fi] ? frameMs(M.frames[M.fi]) : null;
+    try {
+      const r = await loadMapModel(key); if (!M.alive) return; M.model = key; store.set("mapModel", key); M.meta = r.meta; M.data = r.data; if (!r.meta.step_h) r.meta.step_h = r.meta.times.map(() => 3);
+      buildFrames(); st.hidden = true;
+      // first time: the course's tee time when opened from a course, otherwise now; after a model change: the same time
+      let ms = keep != null ? keep : M.want != null ? M.want : Date.now();
+      M.fi = frameAt(ms); setFrame(); drawTicks();
+      if (keep == null && M.want != null && ms > frameMs(M.frames[M.frames.length - 1])) { st.hidden = false; st.textContent = "지도 예보는 " + dayWord(M.meta.times[M.frames[M.frames.length - 1].i].slice(0, 10)) + "까지라 마지막 시각을 보여 드려요."; }
+      M.want = null; drawMapUi();
+    } catch (e) { st.textContent = "이 모델의 지도 자료를 불러오지 못했습니다."; }
   }
-  async function renderMap(courseId) {
+  async function renderMap(arg) {
     document.title = "날씨 지도 · 골프날씨";
-    const c = courseId ? S.byId.get(courseId) : null;
+    const [cid, cd, ct] = (arg || "").split("/"), c = cid ? S.byId.get(cid) : null;
+    const tee = tparse(ct); M.want = c && /^\d{4}-\d{2}-\d{2}$/.test(cd || "") ? Date.parse(cd + "T" + tl(tee != null ? tee : 7) + ":00+09:00") + 1 : null;
+    const favs = store.get("favs", []);
     app.innerHTML = '<div class="msearch"><input class="search" id="mq" type="search" placeholder="골프장 이름 또는 초성으로 지도에서 찾기" autocomplete="off" aria-label="지도에서 골프장 검색"><ul class="list" id="mresults"></ul></div>' +
-      '<div class="mapbox"><div id="wmap" aria-label="날씨 지도"></div><canvas id="wparts"></canvas></div>' +
-      '<section class="card"><div class="row between"><span class="seg" role="group" aria-label="표시할 날씨">' + Object.entries(LAYERS).map(([k, l]) => '<button data-mlayer="' + k + '">' + l.label + "</button>").join("") + '</span><span class="seg" role="group" aria-label="날씨 모델">' + MAPMODELS.map(([k, l]) => '<button data-mmodel="' + k + '">' + l + "</button>").join("") + "</span>" + (S.vworld ? '<span class="seg" role="group" aria-label="배경 지도"><button data-base="osm">기본 지도</button><button data-base="sat">위성</button></span>' : "") + "</div>" +
-      '<div class="row between"><div class="row"><button class="chip" id="m-play" aria-pressed="false">▶ 재생</button><b id="mt-label" class="num"></b></div><span class="seg" role="group" aria-label="시간 간격"><button data-mstep="1">1시간</button><button data-mstep="3">3시간</button></span></div><input id="mt" type="range" min="0" max="56" step="1" value="0" aria-label="시각"><p class="small muted" id="m-stepnote" hidden>3일 뒤부터는 자료가 3시간 간격입니다.</p>' +
-      '<div class="legend" id="m-legend"></div><div class="readout" id="m-probe">지도를 누르면 그 지점의 값이 나옵니다. 점은 골프장입니다.</div><p class="small muted" id="m-run"></p><p class="note" id="m-status" hidden></p></section>';
+      '<div class="mapbox"><div id="wmap" aria-label="날씨 지도"></div><canvas id="wparts"></canvas><div class="mapbadge" id="m-badge" aria-live="polite"></div></div>' +
+      '<section class="card mapctl"><span class="seg big" role="group" aria-label="표시할 날씨">' + Object.entries(LAYERS).map(([k, l]) => '<button data-mlayer="' + k + '"><span aria-hidden="true">' + l.icon + "</span> " + l.label + "</button>").join("") + "</span>" +
+      '<div class="row between"><div class="row"><button class="chip" id="m-play" aria-pressed="false">▶ 재생</button><b id="mt-label" class="num"></b></div></div>' +
+      '<div class="slider"><input id="mt" type="range" min="0" max="56" step="1" value="0" aria-label="시각"><div class="ticks" id="mt-ticks" aria-hidden="true"></div></div>' +
+      '<div class="chips wrap" role="group" aria-label="빠른 시각"><button class="chip" data-jump="now">지금</button><button class="chip" data-jump="3">+3시간</button><button class="chip" data-jump="morning">내일 아침</button></div>' +
+      '<p class="small muted" id="m-stepnote" hidden>3일 뒤부터는 자료가 3시간 간격입니다.</p>' +
+      '<div class="legend" id="m-legend"></div><p class="small muted dotkey"><i class="dk-dry"></i>비 없음 <i class="dk-wet"></i>이 시각 비 · 점은 골프장' + (favs.length ? ", 이름표는 즐겨찾기" : "") + '</p><div class="readout" id="m-probe">지도를 누르면 그 지점의 값이 나옵니다.</div><p class="note" id="m-status" hidden></p>' +
+      '<details class="mset"><summary>⚙️ 설정</summary><div class="stack"><span class="segwrap"><span class="seglabel">예보 모델</span><span class="seg" role="group" aria-label="날씨 모델">' + MAPMODELS.map(([k, l]) => '<button data-mmodel="' + k + '">' + l + "</button>").join("") + '</span></span><span class="segwrap"><span class="seglabel">시간 간격</span><span class="seg" role="group" aria-label="시간 간격"><button data-mstep="1">1시간</button><button data-mstep="3">3시간</button></span></span>' + (S.vworld ? '<span class="segwrap"><span class="seglabel">배경</span><span class="seg" role="group" aria-label="배경 지도"><button data-base="osm">기본 지도</button><button data-base="sat">위성</button></span></span>' : "") + '<p class="small muted" id="m-run"></p></div></details></section>';
     stopMap(); M.alive = true; M.dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    if (M.dark) $(".mapbox").classList.add("dk");
     let L; try { L = await loadLeaflet(); } catch (e) { $("#m-status").hidden = false; $("#m-status").textContent = "지도를 불러오지 못했습니다."; return; }
     if (!M.alive || !$("#wmap")) return;
     const map = M.map = L.map("wmap", { minZoom: 6, maxZoom: 12, maxBounds: [[31, 121], [40.5, 135]], preferCanvas: true }).setView(c ? [c.lat, c.lon] : [36.0, 127.8], c ? 10 : 7);
@@ -502,11 +627,14 @@
     setBase(); map.attributionControl.addAttribution("날씨: Open-Meteo");
     app.querySelectorAll("[data-base]").forEach(b => b.addEventListener("click", () => { store.set("base", b.dataset.base); const st = $("#m-status"); if (st) st.hidden = true; setBase(); }));
     map.createPane("courses").style.zIndex = 450; const cren = L.canvas({ pane: "courses", tolerance: 8 });   // small dots, generous tap area
-    const byCourse = new Map(), marks = [], rad = () => { const z = map.getZoom(); return z >= 11 ? 3.2 : z >= 10 ? 2.6 : z >= 9 ? 2.1 : z >= 8 ? 1.7 : 1.5; };
-    S.courses.forEach(k => { const me = c && k.id === c.id, mk = L.circleMarker([k.lat, k.lon], { pane: "courses", renderer: cren, radius: me ? 4.5 : rad(), color: "#14201a", weight: me ? 1.5 : 0.5, fillColor: me ? "#f6c453" : "#2f9e7d", fillOpacity: 1 }).addTo(map);
-      if (!me) marks.push(mk);
-      byCourse.set(k.id, mk);
-      mk.bindPopup("<b>" + esc(k.name) + "</b><br>" + esc(place(k)) + '<br><a href="#c/' + encodeURIComponent(k.id) + '">예보 보기</a>'); });
+    const byCourse = new Map(), marks = [], rad = () => { const z = map.getZoom(); return z >= 11 ? 3.6 : z >= 10 ? 3 : z >= 9 ? 2.5 : z >= 8 ? 2.1 : 1.8; };
+    M.dots = [];
+    S.courses.forEach(k => { const me = c && k.id === c.id, fav = favs.includes(k.id), big = me || fav;
+      const mk = L.circleMarker([k.lat, k.lon], { pane: "courses", renderer: cren, radius: me ? 7 : fav ? 5.5 : rad(), color: "#14201a", weight: big ? 2 : 0.6, fillColor: "#ffd23f", fillOpacity: 1 }).addTo(map);
+      if (!big) marks.push(mk);
+      if (big) mk.bindTooltip((fav ? "★ " : "") + esc(k.name), { permanent: true, direction: "top", offset: [0, -6], className: "favtip" + (me ? " me" : "") });
+      M.dots.push([k, mk]); byCourse.set(k.id, mk);
+      mk.bindPopup(() => { const f = M.meta && M.frames[M.fi], d = f ? M.meta.times[f.i].slice(0, 10) : ""; return "<b>" + esc(k.name) + "</b><br>" + esc(place(k)) + '<br><a href="#c/' + encodeURIComponent(k.id) + (d ? "/" + d : "") + '">이날 라운드 예보 보기 ›</a>'; }); });
     const cv = M.pcanvas = $("#wparts"); map.getContainer().appendChild(cv);      // under Leaflet's controls (they sit above every pane)
     const fit = () => { const r = cv.getBoundingClientRect(), d = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); };
     map.on("zoomend", () => { const r = rad(); marks.forEach(m => m.setRadius(r)); });
@@ -514,9 +642,13 @@
     map.on("moveend zoomend", drawWind); map.on("resize", () => { fit(); drawWind(); });
     map.on("click", ev => { if (M.meta) probe(ev.latlng); });
     $("#mt").addEventListener("input", ev => { M.fi = +ev.target.value; setFrame(); drawMapUi(); });
+    app.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => {
+      if (!M.meta) return; const j = b.dataset.jump, tmr = new Date(Date.parse(todayKST() + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
+      M.fi = frameAt(j === "now" ? Date.now() : j === "3" ? Date.now() + 3 * 3600e3 : Date.parse(tmr + "T09:00:00+09:00")); setFrame(); drawMapUi();
+    }));
     app.querySelectorAll("[data-mstep]").forEach(b => b.addEventListener("click", () => {
-      const t = M.meta ? M.meta.times[M.ti] : null; M.step = +b.dataset.mstep; store.set("mapStep", M.step); if (!M.meta) return;
-      buildFrames(); const k = M.frames.findIndex(f => M.meta.times[f.i] >= t); M.fi = k < 0 ? M.frames.length - 1 : k; setFrame(); drawMapUi();      // stay near the same time
+      const t = M.meta && M.frames[M.fi] ? frameMs(M.frames[M.fi]) : null; M.step = +b.dataset.mstep; store.set("mapStep", M.step); if (!M.meta) return;
+      buildFrames(); M.fi = frameAt(t); setFrame(); drawTicks(); drawMapUi();      // stay near the same time
     }));
     $("#m-play").addEventListener("click", () => {
       const b = $("#m-play");
@@ -540,8 +672,8 @@
     let avail = MAPMODELS.map(m => m[0]);
     try { const ix = await (await fetch("data/map/index.json", { cache: "no-cache" })).json(); if (ix.models && ix.models.length) avail = ix.models; } catch (e) {}
     app.querySelectorAll("[data-mmodel]").forEach(b => { b.hidden = !avail.includes(b.dataset.mmodel); });   // a model the source stopped updating is not built
-    M.fi = 0; await setMapModel(avail.includes(M.model) ? M.model : avail.includes("ifs") ? "ifs" : avail[0]);
-    if (c && M.meta) probe({ lat: c.lat, lng: c.lon });
+    M.fi = 0; M.meta = null; await setMapModel(avail.includes(M.model) ? M.model : avail.includes("ifs") ? "ifs" : avail[0]);
+    if (c && M.meta && M.alive) { probe({ lat: c.lat, lng: c.lon }); const mk = byCourse.get(c.id); if (mk) mk.openPopup(); }
   }
 
   // ---------------- info
@@ -594,18 +726,36 @@
   }
   window.addEventListener("resize", () => fadeHints());
 
+  let toastT = null;
+  function toast(msg) {
+    let el = $("#toast"); if (!el) { el = document.createElement("div"); el.id = "toast"; el.className = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+    el.textContent = msg; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 2600);
+  }
+  async function shareRound() {
+    const url = location.href, text = S.shareText || document.title;
+    if (navigator.share) { try { await navigator.share({ title: "골프날씨", text, url }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+    try { await navigator.clipboard.writeText(text + "\n" + url); toast("링크를 복사했어요. 단톡방에 붙여 넣으세요"); }
+    catch (e) { window.prompt("이 링크를 복사하세요", url); }
+  }
+
   // ---------------- events and routing
   app.addEventListener("click", ev => {
     const rg = ev.target.closest("[data-reg]");
     if (rg) { document.querySelectorAll("[data-reg]").forEach(b => b.setAttribute("aria-pressed", b === rg)); $("#scoreboard").innerHTML = scoreTable(rg.dataset.reg); return; }
-    const t = ev.target.closest("[data-model],[data-date],[data-step],#fav"); if (!t || !S.cur) return;
+    const t = ev.target.closest("[data-model],[data-date],[data-step],#fav,#save-round,#share"); if (!t || !S.cur) return;
+    if (t.id === "share") { shareRound(); return; }
+    if (t.id === "save-round") {
+      let r = store.get("rounds", []); const has = r.some(x => x.id === S.cur.id && x.d === S.date && x.t === S.tee);
+      r = r.filter(x => !(x.id === S.cur.id && x.d === S.date)); if (!has) r.push({ id: S.cur.id, d: S.date, t: S.tee });
+      store.set("rounds", r.filter(x => x.d >= todayKST()).slice(-12)); toast(has ? "내 라운드에서 뺐어요" : "내 라운드에 저장했어요. 첫 화면에서 볼 수 있어요");
+    }
     if (t.dataset.model) { S.model = t.dataset.model; store.set("model2", S.model); }
     else if (t.dataset.date) { S.date = t.dataset.date; S.hour = null; }
     else if (t.dataset.step) { S.step = +t.dataset.step; store.set("step", S.step); }
     else if (t.id === "fav") { let f = store.get("favs", []); f = f.includes(S.cur.id) ? f.filter(x => x !== S.cur.id) : [S.cur.id].concat(f); store.set("favs", f); }
     const y = window.scrollY; drawCourse(); window.scrollTo(0, y);
   });
-  app.addEventListener("change", ev => { if (ev.target.id === "tee") { S.tee = +ev.target.value; store.set("tee", S.tee); S.hour = null; const y = window.scrollY; drawCourse(); window.scrollTo(0, y); } });
+  app.addEventListener("change", ev => { if (ev.target.id === "tee") { S.tee = parseFloat(ev.target.value); store.set("tee", S.tee); S.hour = null; const y = window.scrollY; drawCourse(); window.scrollTo(0, y); } });
   function route() {
     const h = decodeURIComponent(location.hash || "");
     S.cur = null; window.scrollTo(0, 0); stopMap();

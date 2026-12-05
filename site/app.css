@@ -176,3 +176,47 @@ select.plain { min-height:40px; padding:6px 10px; }
   .top { justify-content:center; }
   .foot { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
 }
+
+/* step 4: save / share, home, map controls */
+.acts { display:flex; gap:8px; flex-wrap:wrap; }
+.act { flex:1 1 auto; min-height:44px; border:1px solid var(--line); background:var(--surface); border-radius:12px; padding:8px 14px; font-size:15px; font-weight:600; color:var(--fg); }
+.act[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+.act.near { flex:none; }
+.toast { position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); transform:translate(-50%, 20px); background:var(--fg); color:var(--bg); padding:10px 16px; border-radius:12px; font-size:14px; opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; z-index:2000; max-width:calc(100% - 32px); text-align:center; }
+.toast.on { opacity:1; transform:translate(-50%, 0); }
+.stack { display:grid; gap:12px; } #home-rest[hidden] { display:none; }
+.chips.wrap { flex-wrap:wrap; overflow:visible; }
+.fav { min-height:44px; }
+.rc-top { display:flex; gap:6px; align-items:baseline; justify-content:space-between; }
+.rc-when { color:var(--fg-2); }
+.rc-body { display:grid; gap:1px; }
+.rc-vd { font-weight:700; font-size:15px; }
+.fav.v-wet .rc-vd { color:var(--rain); }
+.wk p { margin:0 0 4px; } .wk-d { display:inline-block; min-width:6.2em; }
+.hello { grid-template-columns:auto 1fr; align-items:center; }
+.hello ul { margin:6px 0 0; padding-left:1.1em; display:grid; gap:3px; }
+.seg button[aria-pressed="true"] { font-weight:700; }
+.seg button[aria-pressed="true"]::before { content:"✓ "; }
+.seg button + button { border-left:1px solid var(--line); }
+.segwrap { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.seglabel { font-size:12px; font-weight:700; color:var(--muted); min-width:4.5em; }
+.seg.big { display:flex; width:100%; border-radius:12px; }
+.seg.big button { flex:1; min-height:48px; font-size:16px; font-weight:600; }
+.mapbadge { position:absolute; top:10px; right:10px; z-index:500; background:var(--surface); color:var(--fg); border:2px solid var(--accent); border-radius:99px; padding:3px 12px; font-size:13px; box-shadow:0 2px 6px rgba(0,0,0,.15); pointer-events:none; max-width:calc(100% - 80px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mapbadge:empty { display:none; } .mapbadge b { color:var(--accent); } .mapbadge span { color:var(--muted); }
+.rel { display:inline-block; font-size:12px; font-weight:700; color:var(--accent-ink); background:var(--accent); border-radius:99px; padding:0 8px; margin-left:4px; vertical-align:1px; }
+.slider { position:relative; padding-bottom:18px; }
+.ticks { position:absolute; left:8px; right:8px; bottom:0; height:16px; }
+.tick { position:absolute; transform:translateX(-50%); font-size:12px; color:var(--fg-2); white-space:nowrap; }
+.tick::before { content:""; position:absolute; left:50%; top:-6px; width:1px; height:5px; background:var(--muted); }
+.legend { display:grid; gap:4px; }
+.lg-t { font-size:12px; color:var(--fg-2); }
+.lg-bar { display:flex; border-radius:6px; overflow:hidden; border:1px solid var(--line); }
+.lg-bar i { flex:1; font-style:normal; font-size:11px; text-align:center; line-height:20px; font-variant-numeric:tabular-nums; }
+.dotkey i { display:inline-block; width:10px; height:10px; border-radius:50%; border:1px solid #14201a; vertical-align:-1px; margin:0 3px 0 0; }
+.dotkey .dk-dry { background:#ffd23f; } .dotkey .dk-wet { background:#2a78d6; margin-left:8px; }
+.mset > summary { min-height:40px; display:flex; align-items:center; font-weight:600; }
+.mset .stack { margin-top:8px; }
+.leaflet-tooltip.favtip { font-size:12px; font-weight:700; padding:1px 6px; border-radius:8px; border:1px solid var(--accent); color:#14201a; box-shadow:none; }
+.leaflet-tooltip.favtip.me { background:#ffd23f; border-color:#14201a; }
+@media (prefers-color-scheme: dark) { .leaflet-tile-pane { filter:brightness(.62) saturate(.7) contrast(1.08); } }
